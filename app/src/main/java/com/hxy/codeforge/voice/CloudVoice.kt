@@ -66,7 +66,7 @@ class CloudVoiceEngine(private val context: Context) {
 
     fun start() {
         if (destroyed || listening) return
-        if (AppSettings.sttCloudApiKey.value.isBlank()) {
+        if (normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value).isBlank()) {
             emitError("未配置云端语音 API Key（设置 → 语音输入）")
             return
         }
@@ -210,10 +210,8 @@ class CloudVoiceEngine(private val context: Context) {
 
     private suspend fun transcribe(file: File) {
         try {
-            val key = AppSettings.sttCloudApiKey.value.trim()
-            val base = AppSettings.sttCloudBaseUrl.value.trim()
-                .ifBlank { AppSettings.STT_CLOUD_DEFAULT_BASE_URL }
-                .trimEnd('/')
+            val key = normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value)
+            val endpoint = buildCloudSttTranscriptionUrl(AppSettings.sttCloudBaseUrl.value)
             val model = AppSettings.sttCloudModel.value.trim()
                 .ifBlank { AppSettings.STT_CLOUD_DEFAULT_MODEL }
 
@@ -223,7 +221,7 @@ class CloudVoiceEngine(private val context: Context) {
                 .addFormDataPart("file", "audio.wav", file.asRequestBody("audio/wav".toMediaType()))
                 .build()
             val request = Request.Builder()
-                .url("$base/audio/transcriptions")
+                .url(endpoint)
                 .header("Authorization", "Bearer $key")
                 .post(body)
                 .build()
@@ -323,5 +321,27 @@ class CloudVoiceEngine(private val context: Context) {
         const val MAX_RECORD_MS = 120_000L
         /** 0.3 秒的 PCM16 字节数：低于它视为没录到声音。 */
         const val MIN_PCM_BYTES = 9_600L
+    }
+}
+
+/** 清理 API Key 前后空白及误粘贴的 `Bearer ` 前缀。 */
+internal fun normalizeCloudSttApiKey(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+        trimmed.substring(7).trim()
+    } else {
+        trimmed
+    }
+}
+
+/** 规范化云端语音转写端点，兼容用户填基础地址、末尾斜杠或完整 `/audio/transcriptions`。 */
+internal fun buildCloudSttTranscriptionUrl(rawBaseUrl: String): String {
+    val cleaned = rawBaseUrl.trim()
+        .ifBlank { AppSettings.STT_CLOUD_DEFAULT_BASE_URL }
+        .trimEnd('/')
+    return if (cleaned.endsWith("/audio/transcriptions", ignoreCase = true)) {
+        cleaned
+    } else {
+        "$cleaned/audio/transcriptions"
     }
 }

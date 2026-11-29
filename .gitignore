@@ -27,3 +27,6 @@ captures/
 # 必须用前导 / 锚到根目录 —— 否则会误伤 tools/openrender/（Windows 下 gitignore 大小写不敏感）
 /OpenRender/
 .frames/
+
+# 本地技术博客草稿
+/doc/

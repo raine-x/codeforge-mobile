@@ -381,6 +381,14 @@ object EnvKit {
                 "chmod +x /usr/bin/apktool",
             "apktool -version",
         ),
+        EnvPackage(
+            "办公文档 (Word/PPT/Excel/PDF)",
+            "apk add --no-cache python3 py3-pip py3-lxml py3-pillow py3-openpyxl py3-reportlab py3-matplotlib py3-pypdf weasyprint poppler-utils fontconfig ttf-dejavu; " +
+                "(fc-cache -f >/dev/null 2>&1 || true); " +
+                "(pip install --no-cache-dir --break-system-packages python-docx python-pptx || " +
+                "pip install --no-cache-dir --break-system-packages -i https://pypi.tuna.tsinghua.edu.cn/simple python-docx python-pptx)",
+            "python3 -c \"import docx,pptx,openpyxl,reportlab,matplotlib,weasyprint\"",
+        ),
     )
 
     /** 在 rootfs 中阻塞执行命令（仅限 IO 线程调用），并确保 DNS 与软件源就绪。 */
@@ -451,11 +459,34 @@ object EnvKit {
         }
     }
 
+    internal fun buildFontConfigXml(): String = """
+        <?xml version="1.0"?>
+        <fontconfig>
+          <dir>/system/fonts</dir>
+          <dir>/product/fonts</dir>
+          <dir>/usr/share/fonts</dir>
+        </fontconfig>
+    """.trimIndent() + "\n"
+
+    /** 将系统与容器字体目录写入 `$HOME/.config/fontconfig/fonts.conf`，避免改动 rootfs `/etc/fonts` 与 apk 包冲突。 */
+    internal fun syncFontConfig(cell: File) {
+        runCatching {
+            val conf = File(cell, ".config/fontconfig/fonts.conf")
+            conf.parentFile?.mkdirs()
+            val expected = buildFontConfigXml()
+            if (!conf.isFile || conf.readText() != expected) {
+                conf.writeText(expected)
+            }
+        }
+    }
+
     /** 幂等同步 `cfrun` 脚本，保证应用更新后立即覆盖旧版脚本（P-014）。 */
     private fun syncCfrun(context: Context) {
         runCatching {
+            val cell = cellRoot(context)
+            syncFontConfig(cell)
             val f = cfrun(context)
-            val script = cfrunScript(cellRoot(context), externalFilesDir(context))
+            val script = cfrunScript(cell, externalFilesDir(context))
             if (!f.exists() || f.readText() != script) {
                 File(tmpDir(context), ".proot-probe").delete()
                 f.writeText(script)
@@ -559,8 +590,9 @@ object EnvKit {
             status.value = Status.Preparing("解压 Linux 环境", 5 + p * 9 / 10)
         }
 
-        // 3) 统一执行入口
+        // 3) 统一执行入口与字体配置
         status.value = Status.Preparing("写入执行入口", 96)
+        syncFontConfig(cell)
         cfrun(context).writeText(cfrunScript(cell, externalFilesDir(context)))
         cfrun(context).setExecutable(true, false)
         File(cell, READY_MARKER).writeText("alpine-3.24.3/proot-5.1.107.101\n")
@@ -572,7 +604,7 @@ object EnvKit {
      * 生成统一命令包装脚本 `cfrun`：proot 可用时进入 Alpine rootfs 执行，
      * 在 ptrace 受限设备上自动降级至 Android 原生 shell。
      */
-    private fun cfrunScript(cell: File, externalFiles: File?): String = """
+    internal fun cfrunScript(cell: File, externalFiles: File?): String = """
         #!/system/bin/sh
         # 由 EnvKit 自动生成；显式指定 PROOT_TMP_DIR/PROOT_LOADER/LD_LIBRARY_PATH（P-014）
         CELL=${cell.absolutePath}
@@ -601,7 +633,7 @@ object EnvKit {
         fi
         if [ "${'$'}PROOT_OK" = "1" ]; then
           BINDS=""
-          for D in /system/bin /system/lib64 /system/lib /system/etc; do
+          for D in /system/bin /system/lib64 /system/lib /system/etc /system/fonts /product/fonts; do
             [ -e "${'$'}D" ] && BINDS="${'$'}BINDS -b ${'$'}D:${'$'}D"
           done
           STORAGE=""
@@ -618,6 +650,7 @@ object EnvKit {
           export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
           export TMPDIR=/tmp
           export TERM=xterm
+          export TYPST_FONT_PATHS="/system/fonts:/product/fonts:/usr/share/fonts"
           exec "${'$'}USR/bin/proot" \
             -0 \
             -r "${'$'}ROOT" \

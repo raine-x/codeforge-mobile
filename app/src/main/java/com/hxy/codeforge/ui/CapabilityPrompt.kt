@@ -41,6 +41,7 @@ internal val CLIENT_CAPABILITY_PROMPT: String = """
 - 画架构图、流程图、时序图、几何/函数示意图、数据统计图表或 UI 线框图 → 矢量图格式（```svg，需要点选节点继续聊时顺手加 data-cf-send）。
 - 放一段视频或音频 → 视频 / 音频 / 跳转标签格式（一个视频不值得做成网页）。
 - 放一张图 → 图片格式。
+- 导出 Word（.docx）/ PPT（.pptx）/ Excel（.xlsx）/ PDF（.pdf）文件 → 按工作区 .codeforge/skills/office-documents/ 技能规范，先探测环境字体与库并调用内置排版构建脚本生成至工作区后告知相对路径。
 - 需要复杂动画演示、模拟计算器、自定义画布或自由交互沙盒 → 才写网页（```html）。
 
 写 SVG 矢量图时的约束（仅写 SVG 时适用）

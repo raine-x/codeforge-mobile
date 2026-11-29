@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream
 object BuiltinSkills {
 
     private const val ASSET = "builtin-skills.zip"
-    private const val VERSION = "3"
+    internal const val VERSION = "4"
     private const val SKILLS_SUBDIR = ".codeforge/skills"
     private const val MARKER = "builtin.version"
 

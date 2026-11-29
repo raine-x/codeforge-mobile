@@ -157,4 +157,20 @@ class EnvKitCleanupTest {
         assertEquals("512 B", EnvKit.formatFileSize(512L))
         assertEquals("20.0 MB", EnvKit.formatFileSize(20L * 1024 * 1024))
     }
+
+    @Test
+    fun `cfrunScript and syncFontConfig expose Android system fonts to proot`() {
+        val cell = tmp.newFolder("cell")
+        EnvKit.syncFontConfig(cell)
+        val conf = File(cell, ".config/fontconfig/fonts.conf")
+        assertTrue(conf.isFile)
+        val xml = conf.readText()
+        assertTrue(xml.contains("<dir>/system/fonts</dir>"))
+        assertTrue(xml.contains("<dir>/product/fonts</dir>"))
+
+        val script = EnvKit.cfrunScript(cell, externalFiles = null)
+        assertTrue(script.contains("/system/fonts"))
+        assertTrue(script.contains("/product/fonts"))
+        assertTrue(script.contains("TYPST_FONT_PATHS"))
+    }
 }

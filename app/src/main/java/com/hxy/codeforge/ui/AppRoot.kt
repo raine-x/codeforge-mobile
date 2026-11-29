@@ -139,6 +139,10 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
         settingsInitialPage = null
         showSettings = true
     }
+    val openVoiceSettings: () -> Unit = {
+        settingsInitialPage = "voice"
+        showSettings = true
+    }
     val openFileTransferSettings: () -> Unit = {
         viewModel.dismissBanner()
         settingsInitialPage = "transfer"
@@ -221,6 +225,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                     viewModel,
                     phoneTask = phoneTask,
                     onOpenSettings = openSettingsRoot,
+                    onOpenVoiceSettings = openVoiceSettings,
                     onOpenFileTransfer = openFileTransferSettings,
                     onSessionLongPress = { sessionActions = it },
                     onNewProject = openNewProject,
@@ -240,6 +245,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                         mode,
                         phoneTask = phoneTask,
                         onOpenSettings = openSettingsRoot,
+                        onOpenVoiceSettings = openVoiceSettings,
                         onOpenFileTransfer = openFileTransferSettings,
                         onSessionLongPress = { sessionActions = it },
                         onNewProject = openNewProject,
@@ -490,6 +496,7 @@ private fun CompactLayout(
     vm: ChatViewModel,
     phoneTask: PhoneTaskState,
     onOpenSettings: () -> Unit,
+    onOpenVoiceSettings: () -> Unit,
     onOpenFileTransfer: () -> Unit,
     onSessionLongPress: (com.hxy.codeforge.model.SessionItem) -> Unit,
     onNewProject: () -> Unit,
@@ -761,6 +768,7 @@ private fun CompactLayout(
                 onSend = vm::send,
                 onStop = vm::stop,
                 onOpenSettings = onOpenSettings,
+                onOpenVoiceSettings = onOpenVoiceSettings,
                 maxLines = maxComposerLines(),
                 attachPanelOpen = attachOpen,
                 onAttachPanelChange = { attachOpen = it },
@@ -795,6 +803,7 @@ private fun TwoPaneLayout(
     mode: WindowMode,
     phoneTask: PhoneTaskState,
     onOpenSettings: () -> Unit,
+    onOpenVoiceSettings: () -> Unit,
     onOpenFileTransfer: () -> Unit,
     onSessionLongPress: (com.hxy.codeforge.model.SessionItem) -> Unit,
     onNewProject: () -> Unit,
@@ -1047,6 +1056,7 @@ private fun TwoPaneLayout(
                 onSend = vm::send,
                 onStop = vm::stop,
                 onOpenSettings = onOpenSettings,
+                onOpenVoiceSettings = onOpenVoiceSettings,
                 maxLines = maxComposerLines(),
                 attachPanelOpen = attachOpen,
                 onAttachPanelChange = { attachOpen = it },

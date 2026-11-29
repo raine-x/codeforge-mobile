@@ -123,6 +123,10 @@ class CapabilityPromptTest {
             "视频必须给出原生通道路由",
             CLIENT_CAPABILITY_PROMPT.contains("放一段视频或音频"),
         )
+        assertTrue(
+            "办公文档导出须指向内置 office-documents 技能",
+            CLIENT_CAPABILITY_PROMPT.contains("office-documents"),
+        )
     }
 
     /** 验证提示词中的音视频跳转示例与 [parseMediaJumpTag] 语法一致。 */

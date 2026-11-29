@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,19 +50,23 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -835,6 +841,7 @@ private fun EnvSection(context: Context) {
 
 @Composable
 private fun VoiceSection(context: Context) {
+    val keyboard = LocalSoftwareKeyboardController.current
     SectionTitle("语音输入")
 
     Text(
@@ -855,11 +862,63 @@ private fun VoiceSection(context: Context) {
     SectionTitle("云端识别（硅基流动）")
 
     val cloudEnabled = AppSettings.sttCloudEnabled.value
+    val cloudClean = AppSettings.sttCloudClean.value
+    var saveNotice by remember { mutableStateOf<String?>(null) }
+
+    var keyDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudApiKey.value) }
+    var baseDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudBaseUrl.value) }
+    var modelDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudModel.value) }
+
+    val latestEnabled by rememberUpdatedState(cloudEnabled)
+    val latestClean by rememberUpdatedState(cloudClean)
+    val latestKey by rememberUpdatedState(keyDraft)
+    val latestBase by rememberUpdatedState(baseDraft)
+    val latestModel by rememberUpdatedState(modelDraft)
+
+    // 离开或收起设置页时再按当前输入框内容同步落盘一次，防止中文输入法组合缓冲区或快速返回漏写
+    DisposableEffect(Unit) {
+        onDispose {
+            AppSettings.saveSttCloudConfig(
+                enabled = latestEnabled,
+                apiKey = latestKey,
+                baseUrl = latestBase,
+                model = latestModel,
+                clean = latestClean,
+            )
+        }
+    }
+
+    fun applyAndConfirm() {
+        keyboard?.hide()
+        val trimmedKey = keyDraft.trim()
+        val normalizedBase = baseDraft.trim().ifBlank { AppSettings.STT_CLOUD_DEFAULT_BASE_URL }
+        val normalizedModel = modelDraft.trim().ifBlank { AppSettings.STT_CLOUD_DEFAULT_MODEL }
+        val targetEnabled = cloudEnabled || trimmedKey.isNotBlank()
+        keyDraft = trimmedKey
+        baseDraft = normalizedBase
+        modelDraft = normalizedModel
+        AppSettings.saveSttCloudConfig(
+            enabled = targetEnabled,
+            apiKey = trimmedKey,
+            baseUrl = normalizedBase,
+            model = normalizedModel,
+            clean = cloudClean,
+        )
+        saveNotice = if (targetEnabled && trimmedKey.isNotBlank()) {
+            if (!cloudEnabled) "已保存并自动开启，立即生效" else "已保存并实时生效"
+        } else {
+            "配置已保存；请填写 API Key 后使用语音输入"
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { AppSettings.setSttCloudEnabled(!cloudEnabled) }
+            .clickable {
+                AppSettings.setSttCloudEnabled(!cloudEnabled)
+                saveNotice = null
+            }
             .padding(vertical = 10.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -878,23 +937,26 @@ private fun VoiceSection(context: Context) {
         }
         Switch(
             checked = cloudEnabled,
-            onCheckedChange = { AppSettings.setSttCloudEnabled(it) },
+            onCheckedChange = {
+                AppSettings.setSttCloudEnabled(it)
+                saveNotice = null
+            },
             colors = SwitchDefaults.colors(checkedTrackColor = Clay),
         )
     }
 
-    // 文本类：本地草稿 rememberSaveable 防重输入丢字，改动即写 AppSettings
-    // （与外观页一致，不做「保存」按钮）
-    var keyDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudApiKey.value) }
     OutlinedTextField(
         value = keyDraft,
         onValueChange = {
             keyDraft = it
             AppSettings.setSttCloudApiKey(it)
+            saveNotice = null
         },
         label = { Text("API Key") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { applyAndConfirm() }),
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp),
@@ -906,15 +968,17 @@ private fun VoiceSection(context: Context) {
         modifier = Modifier.padding(top = 4.dp),
     )
 
-    var baseDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudBaseUrl.value) }
     OutlinedTextField(
         value = baseDraft,
         onValueChange = {
             baseDraft = it
             AppSettings.setSttCloudBaseUrl(it)
+            saveNotice = null
         },
         label = { Text("服务地址（默认硅基流动）") },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { applyAndConfirm() }),
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp),
@@ -926,26 +990,30 @@ private fun VoiceSection(context: Context) {
         modifier = Modifier.padding(top = 4.dp),
     )
 
-    var modelDraft by rememberSaveable { mutableStateOf(AppSettings.sttCloudModel.value) }
     OutlinedTextField(
         value = modelDraft,
         onValueChange = {
             modelDraft = it
             AppSettings.setSttCloudModel(it)
+            saveNotice = null
         },
         label = { Text("模型（默认 ${AppSettings.STT_CLOUD_DEFAULT_MODEL}）") },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { applyAndConfirm() }),
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp),
     )
 
-    val cloudClean = AppSettings.sttCloudClean.value
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { AppSettings.setSttCloudClean(!cloudClean) }
+            .clickable {
+                AppSettings.setSttCloudClean(!cloudClean)
+                saveNotice = null
+            }
             .padding(vertical = 10.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -964,17 +1032,53 @@ private fun VoiceSection(context: Context) {
         }
         Switch(
             checked = cloudClean,
-            onCheckedChange = { AppSettings.setSttCloudClean(it) },
+            onCheckedChange = {
+                AppSettings.setSttCloudClean(it)
+                saveNotice = null
+            },
             colors = SwitchDefaults.colors(checkedTrackColor = Clay),
         )
     }
 
+    val readyNow = cloudEnabled && AppSettings.sttCloudApiKey.value.isNotBlank()
     Text(
-        text = "优先级：云端（已启用且填了 Key）→ 系统语音服务。两者都不可用时无法语音输入。",
+        text = when {
+            readyNow -> "当前状态：已就绪并实时生效，回到聊天页即可直接使用"
+            !cloudEnabled && keyDraft.isNotBlank() -> "当前状态：已填 Key，开启开关或点下方保存即可立即生效"
+            !cloudEnabled -> "当前状态：未启用，请打开开关并填入 API Key"
+            else -> "当前状态：已开启，请填写 API Key"
+        },
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (readyNow) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp),
     )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "保存并应用",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+            color = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(Clay)
+                .clickable { applyAndConfirm() }
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+        )
+        saveNotice?.let { msg ->
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.labelSmall,
+                color = Clay,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
 
     Spacer(Modifier.height(4.dp))
 }

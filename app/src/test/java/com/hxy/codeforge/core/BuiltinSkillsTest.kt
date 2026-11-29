@@ -34,7 +34,7 @@ class BuiltinSkillsTest {
     fun `版本一致时跳过`() {
         assertEquals(
             BuiltinSkills.Plan.SKIP,
-            BuiltinSkills.planFor(exists = true, markerVersion = "3"),
+            BuiltinSkills.planFor(exists = true, markerVersion = BuiltinSkills.VERSION),
         )
     }
 
@@ -43,14 +43,12 @@ class BuiltinSkillsTest {
      */
     @Test
     fun `版本变化时重铺`() {
-        assertEquals(
-            BuiltinSkills.Plan.INSTALL,
-            BuiltinSkills.planFor(exists = true, markerVersion = "1"),
-        )
-        assertEquals(
-            BuiltinSkills.Plan.INSTALL,
-            BuiltinSkills.planFor(exists = true, markerVersion = "2"),
-        )
+        listOf("1", "2", "3").forEach { oldVersion ->
+            assertEquals(
+                BuiltinSkills.Plan.INSTALL,
+                BuiltinSkills.planFor(exists = true, markerVersion = oldVersion),
+            )
+        }
     }
 }
 
@@ -141,9 +139,30 @@ class BuiltinSkillsAssetTest {
     }
 
     @Test
-    fun `环境软件包包含APK逆向工具链且探测命令遵守P051无管道规范`() {
+    fun `内置办公文档技能与构建脚本已打入资产`() {
+        val entries = ZipFile(asset).use { zf ->
+            zf.entries().asSequence().map { it.name }.toSet()
+        }
+        val expected = listOf(
+            "office-documents/SKILL.md",
+            "office-documents/references/env_check.py",
+            "office-documents/references/design_tokens.py",
+            "office-documents/references/pdf_builder.py",
+            "office-documents/references/docx_builder.py",
+            "office-documents/references/pptx_builder.py",
+            "office-documents/references/xlsx_builder.py",
+            "office-documents/references/doc_verify.py",
+        )
+        expected.forEach { rel ->
+            assertTrue("builtin-skills.zip 缺少办公文档资源 $rel", rel in entries)
+        }
+    }
+
+    @Test
+    fun `环境软件包包含APK逆向与办公文档工具链且探测命令遵守P051无管道规范`() {
         val labels = EnvKit.packages.map { it.label }
         assertTrue("EnvKit.packages 缺少 APK 逆向包", labels.any { it.contains("APK 逆向") })
+        assertTrue("EnvKit.packages 缺少 办公文档 包", labels.any { it.contains("办公文档") })
         EnvKit.packages.forEach { pkg ->
             assertTrue("${pkg.label} probe 为空", pkg.probe.isNotBlank())
             assertFalse("${pkg.label} probe 不能含管道（P-051）：${pkg.probe}", pkg.probe.contains("|"))

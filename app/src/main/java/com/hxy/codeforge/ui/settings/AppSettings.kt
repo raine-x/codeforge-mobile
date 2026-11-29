@@ -287,6 +287,35 @@ object AppSettings {
         prefs?.edit()?.putBoolean(KEY_STT_CLOUD_CLEAN, enabled)?.apply()
     }
 
+    /** 云端语音识别配置是否已就绪（开关开启且 API Key 非空）。 */
+    fun isCloudSttReady(): Boolean =
+        sttCloudEnabled.value && sttCloudApiKey.value.isNotBlank()
+
+    /** 原子落盘全部云端语音配置并用 commit 确保即时生效与进程退出前不丢盘。 */
+    fun saveSttCloudConfig(
+        enabled: Boolean,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        clean: Boolean,
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanBase = baseUrl.trim().ifBlank { STT_CLOUD_DEFAULT_BASE_URL }
+        val cleanModel = model.trim().ifBlank { STT_CLOUD_DEFAULT_MODEL }
+        sttCloudEnabled.value = enabled
+        sttCloudApiKey.value = cleanKey
+        sttCloudBaseUrl.value = cleanBase
+        sttCloudModel.value = cleanModel
+        sttCloudClean.value = clean
+        prefs?.edit()
+            ?.putBoolean(KEY_STT_CLOUD_ENABLED, enabled)
+            ?.putString(KEY_STT_CLOUD_API_KEY, cleanKey)
+            ?.putString(KEY_STT_CLOUD_BASE_URL, cleanBase)
+            ?.putString(KEY_STT_CLOUD_MODEL, cleanModel)
+            ?.putBoolean(KEY_STT_CLOUD_CLEAN, clean)
+            ?.commit()
+    }
+
     /** 记录上次打开的会话 id（冷启动恢复用，见 [lastSessionId]）。 */
     fun setLastSessionId(id: String) {
         if (lastSessionId.value == id) return

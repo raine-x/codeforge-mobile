@@ -74,6 +74,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -151,6 +152,7 @@ fun Composer(
     maxLines: Int = 6,
     modelName: String = "",
     onOpenSettings: () -> Unit = {},
+    onOpenVoiceSettings: () -> Unit = onOpenSettings,
     sessionId: String = "",
     draftText: String = "",
     onDraftChange: (String, String) -> Unit = { _, _ -> },
@@ -325,9 +327,6 @@ fun Composer(
         onDispose { cloudEngine.destroy() }
     }
 
-    // 云端是否真正可用：启用开关 + Key 齐备。
-    val cloudActive = AppSettings.sttCloudEnabled.value && AppSettings.sttCloudApiKey.value.isNotBlank()
-
     fun beginListening(start: () -> Unit) {
         listenBase = input
         voiceNotice = null
@@ -343,7 +342,7 @@ fun Composer(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> handlePermissionResult(granted) }
 
-    /** 语音录音开关；须先检查麦克风权限再启动采集。 */
+    /** 语音录音开关；点击时实时读取 AppSettings 避免强跳过模式下闭包持有旧配置。 */
     fun toggleVoice() {
         if (listening) {
             cloudEngine.stop()
@@ -361,13 +360,19 @@ fun Composer(
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (cloudActive) {
+        val enabledNow = AppSettings.sttCloudEnabled.value
+        val keyNow = AppSettings.sttCloudApiKey.value
+        if (enabledNow && keyNow.isNotBlank()) {
             // 仅在用户显式启用且填了 Key 时走（语音配置独立于聊天供应商）
             voiceEngine = "cloud"
             beginListening { cloudEngine.start() }
         } else {
-            voiceNotice = "语音输入需要先在设置里启用云端语音识别"
-            onOpenSettings()
+            voiceNotice = if (!enabledNow) {
+                "语音输入需要先在设置里启用云端语音识别"
+            } else {
+                "请先在「设置 → 语音输入」填写云端 API Key"
+            }
+            onOpenVoiceSettings()
         }
     }
 
@@ -924,6 +929,9 @@ private fun MainButton(
     voiceBg: Color = MaterialTheme.colorScheme.onBackground,
     voiceFg: Color = MaterialTheme.colorScheme.background,
 ) {
+    val latestOnSend by rememberUpdatedState(onSend)
+    val latestOnStop by rememberUpdatedState(onStop)
+    val latestOnVoice by rememberUpdatedState(onVoice)
     val state = when {
         listening -> "listening"
         running && !hasContent -> "stopVoice"
@@ -941,15 +949,26 @@ private fun MainButton(
         label = "main-button",
     ) { target ->
         if (target == "stopVoice") {
-            StopVoiceButton(onTapVoice = onVoice, onStop = onStop, voiceBg = voiceBg, voiceFg = voiceFg)
+            StopVoiceButton(
+                onTapVoice = { latestOnVoice() },
+                onStop = { latestOnStop() },
+                voiceBg = voiceBg,
+                voiceFg = voiceFg,
+            )
         } else {
             val noop: () -> Unit = {}
-            val (bg, onClick) = when (target) {
-                "listening" -> Clay to onVoice
-                "stop" -> MaterialTheme.colorScheme.surfaceVariant to onStop
-                "send" -> Clay to onSend
-                "transcribing" -> voiceBg to noop
-                else -> voiceBg to onVoice
+            val onClick: () -> Unit = when (target) {
+                "listening" -> { { latestOnVoice() } }
+                "stop" -> { { latestOnStop() } }
+                "send" -> { { latestOnSend() } }
+                "transcribing" -> noop
+                else -> { { latestOnVoice() } }
+            }
+            val bg = when (target) {
+                "listening" -> Clay
+                "stop" -> MaterialTheme.colorScheme.surfaceVariant
+                "send" -> Clay
+                else -> voiceBg
             }
             val fg = when (target) {
                 "voice", "transcribing" -> voiceFg
@@ -1018,6 +1037,8 @@ private fun StopVoiceButton(
     voiceBg: Color,
     voiceFg: Color,
 ) {
+    val latestOnTapVoice by rememberUpdatedState(onTapVoice)
+    val latestOnStop by rememberUpdatedState(onStop)
     val haptic = LocalHapticFeedback.current
     var progress by remember { mutableStateOf(0f) }
     var fired by remember { mutableStateOf(false) }
@@ -1046,7 +1067,7 @@ private fun StopVoiceButton(
                                 if (progress >= 1f && !fired) {
                                     fired = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onStop()
+                                    latestOnStop()
                                 }
                             }
                             tryAwaitRelease()
@@ -1054,7 +1075,7 @@ private fun StopVoiceButton(
                             progress = 0f
                         }
                         // 没按满一圈 = 一次点按 → 开始语音
-                        if (!fired) onTapVoice()
+                        if (!fired) latestOnTapVoice()
                     },
                 )
             },
