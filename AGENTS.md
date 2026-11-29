@@ -12,7 +12,7 @@ Kotlin + Compose（无 XML 布局），内核以预编译 `libcodeforge.so` 独�
 ```
 CodeForgeAPP/
 ├── README.md / README_ZH.md / README_EN.md   门面 / 中文详版 / 英文详版
-├── LICENSE                                   MIT + 商业授权双许可 + 第三方组件清单（2653603072@qq.com）
+├── LICENSE / COPYING                         GNU GPL v3.0 + 商业授权双许可 + 第三方组件清单（2653603072@qq.com）
 ├── AGENTS.md · 工作进程.md · 改动历史.md       三份记录（见第 4 节）
 ├── docs/android-native-plan.md               方案与架构（不属于三份记录）
 ├── app/src/main/java/com/hxy/codeforge/      Kotlin + Compose

@@ -111,3 +111,11 @@ flowchart LR
 - **[中文详版文档（README_ZH.md）](README_ZH.md)** — 架构分层、`.cfplugin` 规范、构建与签名、已知边界。
 - **[English Full Guide (README_EN.md)](README_EN.md)** — Full English guide for architecture, plugins, and building from source.
 - **[原生化方案与设计（docs/android-native-plan.md）](docs/android-native-plan.md)** — 架构选型与已知风险记录。
+
+---
+
+## 许可说明 · License
+
+采用 **GNU GPL v3.0 + 商业授权双许可**（[LICENSE](LICENSE) · [COPYING](COPYING)）。个人学习、开源研究与遵循 GPL-3.0 的使用免费；商业闭源集成、OEM 预装或企业商业分发需通过 `2653603072@qq.com` 获取商业授权。
+
+Dual-licensed under **GNU GPL v3.0 + Commercial License** ([LICENSE](LICENSE) · [COPYING](COPYING)). Free for personal and GPL-3.0 compliant open-source use; closed-source commercial distribution, OEM bundling, or enterprise licensing requires a commercial agreement via `2653603072@qq.com`.

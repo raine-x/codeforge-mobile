@@ -1,81 +1,90 @@
-CodeForge Mobile 双许可（MIT + 商业授权）
-Copyright (c) 2026 raine-x
-联系邮箱：2653603072@qq.com
+CodeForge Mobile 双许可（GNU GPL v3.0 + 商业授权）
+Copyright (c) 2026 raine-x. All rights reserved.
+联系邮箱 / Contact: 2653603072@qq.com
 
 ================================================================================
-一、MIT 许可证（默认许可）
+一、GNU GPL v3.0 开源许可（默认许可）
 ================================================================================
 
-本软件及其随附文档（含本仓库的 Kotlin 壳源代码，以及随仓库分发的
-jniLibs/arm64-v8a/libcodeforge.so 与 jniLibs/arm64-v8a/libopenrender.so
-二进制产物）依 MIT License（MIT 许可证）授权给任何获得副本的人：
+本软件（包括本仓库公开的 Kotlin 宿主壳源代码、手机操控模块 `phone/`、
+著作权人原创的内置技能与辅助脚本，以及随本软件整体分发或构建的配套产物）
+默认依 **GNU General Public License Version 3（GNU GPL v3.0，全文见同目录
+`COPYING` 文件）** 授权给任何获得副本的人自由使用、学习、修改与再分发。
 
-----------------------------------------------------------------
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+补充说明：
+  * 本协议自当前版本起生效；此前已按 MIT 协议公开发布的历史版本副本，
+    仍适用其发布时所附带的许可证条款。
+  * 任何个人、开源开发者与研究用途均可依 GNU GPL v3.0 免费使用与传播，
+    前提是严格履行 GPL-3.0 的全部义务（含保留版权声明、完整公开衍生作品
+    对应源代码、保持相同 GPL-3.0 授权及不得附加限制性条款）。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-----------------------------------------------------------------
-
-关于源代码的重要说明：
-
-  * libopenrender.so：构建源码不在本仓库分发。其排版引擎上游为
-    raine-x/OpenRender（MIT），源码以上游仓库为准；随本仓库分发的二进制
-    中由作者追加的 JNI 桥补丁部分，如需获取请联系上文邮箱。
-
-  * libcodeforge.so：Go 内核的源代码曾以「GPL-3.0 + 附加禁止商用条款」随
-    旧版本仓库分发；自本版本起，著作权人（内核作者本人）将其重许可为 MIT，
-    且源码不再随本仓库分发。此前按旧许可获得的副本仍适用其当时的许可；
-    获取当前源代码请联系上文邮箱。
+关于原生二进制组件对应源代码的说明（GPL-3.0 第 6 条书面要约）：
+  * 本仓库 Kotlin 宿主壳（含 `phone/`）源代码已全部公开。
+  * `jniLibs/arm64-v8a/libcodeforge.so`（CodeForge-Go 内核）源码仓库为
+    `https://github.com/raine-x/CodeForge-GO`。
+  * `jniLibs/arm64-v8a/libopenrender.so` 基于上游 MIT 开源引擎
+    `raine-x/OpenRender` 并包含作者追加的 JNI 桥接补丁。
+  * 依 GNU GPL v3.0 第 6(b) 条之书面要约（Written Offer）：自任意包含上述
+    二进制产物的正式版本分发之日起三年内，任何收到该二进制副本的第三方均可
+    联系 `2653603072@qq.com` 索取对应版本的完整机器可读源代码（如需物理
+    介质分发，仅收取不超过实际交付成本的费用）。
 
 ================================================================================
-二、商业授权（可选，与 MIT 并行任选）
+二、商业授权（可选，与 GNU GPL v3.0 并行任选）
 ================================================================================
 
-如需超出 MIT 条款的使用方式（例如：免除署名与来源标注、独家授权、
-OEM 预装与定制、源码级交付、保修与技术支持、超出第三方组件许可条件的
-组合分发等），可联系 2653603072@qq.com 获取商业授权。
+如个人、企业、商业组织或机构不愿受 GNU GPL v3.0 开源传染性条款的约束
+（包括但不限于下列场景），必须联系 `2653603072@qq.com` 取得著作权人签发的
+正式书面商业授权：
 
-  * 商业授权与 MIT 授权并行提供，采用者任选其一；
-  * 商业授权仅覆盖本项目原创部分，不覆盖文末「第三方组件与许可」所列
-    组件 —— 这些组件的商用条件以其各自许可证为准，本项目无权代为授权；
-  * 未签发书面授权前，MIT 条款即为全部默认授权。
+  * 将本软件或任意核心模块（含 `phone/` 手机操控引擎、`libcodeforge.so`、
+    `libopenrender.so` 桥接产物或衍生代码）集成到闭源商业产品或企业内部
+    闭源系统中；
+  * 闭源二次开发、贴牌定制、OEM 预装或商业应用商店闭源分发；
+  * 豁免 GPL-3.0 规定的衍生作品源码公开义务与传染性限制；
+  * 独家授权、免除署名与来源标注；
+  * 获取源码级商业交付、专属保修与技术支持（SLA）。
+
+补充约定：
+  * 商业授权与 GNU GPL v3.0 授权并行提供，采用者按需任选其一；
+  * 未正式签发书面商业授权前，GNU GPL v3.0 条款即为唯一有效的默认授权；
+  * 商业授权仅覆盖著作权人 `raine-x` 的全部原创与有权再许可部分，不覆盖
+    第四节所列第三方开源组件——第三方组件的商用条件以其各自原许可证为准，
+    本项目无权代为授权。
 
 ================================================================================
-三、第三方组件与许可（保留各自原许可）
+三、著作权归属、闭源保留权与贡献者条款
 ================================================================================
 
-下列组件随本仓库或 APK 分发，著作权归各自作者所有，按各自许可证发布。
-本文件的 MIT 与商业授权不改变这些组件的许可条件，也不对其构成再许可。
+1. 著作权与软件著作权归属
+   - 本软件原创部分由 `raine-x` 独立设计、开发并享有完整著作权与软件著作权
+     登记权利；著作权人本人不受 GNU GPL v3.0 对被授权方施加的传播或开源
+     义务限制，有权随时以闭源或商业授权方式另行发行后续版本及独立扩展插件。
+
+2. 贡献者授权条款（Contributor License Grant）
+   - 任何个人或组织向本仓库提交 Pull Request、补丁、代码或文档贡献，即表示
+     其确认对所提交内容拥有合法处分权，并不可撤销地授予著作权人 `raine-x`
+     永久、全球范围、免版税、可再许可的完整权利，允许著作权人将该贡献同时
+     用于 GPL-3.0 开源版本、后续闭源版本及商业授权版本中。
+
+================================================================================
+四、第三方组件与许可（保留各自原许可）
+================================================================================
+
+下列组件随本仓库或 APK 聚合分发，著作权归各自原权利人所有，并适用其各自
+原许可证。本文件（包括商业授权条款）不改变这些组件的原有许可条件，亦不对其
+构成再许可：
 
   组件                          位置                              许可证
   ----------------------------------------------------------------------------
-  OpenRender（排版引擎）        内嵌于 jniLibs/arm64-v8a/         MIT
+  OpenRender（上游排版引擎）    内嵌于 jniLibs/arm64-v8a/         MIT
                                 libopenrender.so                  上游 raine-x/OpenRender
 
   Noto Sans SC 子集             内嵌于 libopenrender.so           SIL OFL 1.1
                                                                   上游 googlefonts/noto-cjk
 
   KaTeX 字体                    内嵌于 libopenrender.so           MIT / SIL OFL 1.1
-  （公式排版字体，由排版                                          上游 KaTeX/KaTeX
-  引擎按 --features ratex 内嵌）
-
-  CodeForge-Go 内核             jniLibs/arm64-v8a/                MIT（著作权人重许可，
-                                libcodeforge.so                   见第一节说明；源码不在
-                                                                  本仓库，获取联系上文邮箱）
+                                                                  上游 KaTeX/KaTeX
 
   proot（含 loader/loader32）   assets/env-kit.tgz                GPL-2.0 系
                                 usr/bin/proot                     源码以 Termux 发布版为准
@@ -87,39 +96,40 @@ OEM 预装与定制、源码级交付、保修与技术支持、超出第三方�
 
   Alpine minirootfs 3.24.3      assets/rootfs-alpine.tgz          各软件包各自许可
 
-  内置技能                      assets/builtin-skills.zip         MIT
+  上游内置技能原始部分          assets/builtin-skills.zip         MIT（仅限上游原始条目）
                                                                   上游 MiniMax-AI/skills
+                                                                  （作者原创技能与脚本适用
+                                                                   本协议第一至三节）
 
   AndroidX / Compose            Gradle 依赖                       Apache-2.0
   OkHttp / Kotlin 协程                                            Apache-2.0
 
-  说明：
-
+说明：
   (1) 标「以 XX 为准」的组件，其许可证原文与源码随对应上游项目发布，
       本项目不改变其条件。分发时若上游要求随附许可证文本，应由分发者一并提供。
 
   (2) proot 以独立可执行文件形式随包分发，运行时由系统以独立进程拉起，
       与本项目 Kotlin 代码不构成静态或动态链接，属同一 APK 内的聚合分发
-      （mere aggregation）；其 GPL 条款因此不适用于本项目代码本身，
-      但分发者仍须遵守其许可证条款。
+      （mere aggregation）；即便如此，分发者仍须遵守其 GPL 许可证条款。
 
   (3) 字体按 SIL OFL 1.1 允许随软件再分发；OFL 不允许对字体本身施加
       额外限制，本文件的授权条款不影响这些字体的 OFL 条件。
 
-  (4) 内置技能来自上游 MiniMax-AI/skills（MIT），随 APK 的 assets 打包分发，
-      保留其 MIT 许可与作者署名即为合规。
+  (4) 仅来自上游 MiniMax-AI/skills 的原始内置技能条目保留其 MIT 许可与署名；
+      著作权人原创编写的技能与脚本（如逆向分析与办公文档构建工具链、手机操控
+      应用技能库等）依本协议第一至三节授权。
 
 ================================================================================
-四、使用风险提示
+五、免责声明与使用风险提示
 ================================================================================
 
-本软件包含 Agent 调度、命令执行、文件写入、软件包安装与本地 HTTP 服务能力。
-使用者在设备上运行本软件，即意味着其可以执行任意代码、读写工作区文件、
-在兼容环境内安装第三方软件包。使用者须自行确保其部署与使用符合所在司法
-辖区的法律法规，并自行承担由此产生的后果。
+本软件包含 Agent 调度、命令执行、文件写入、软件包安装、本地 HTTP 服务以及
+可选的无障碍手机操控与静态取证辅助能力。使用者在设备上运行本软件，即意味着
+其可主动触发本地代码执行、读写工作区文件与系统交互。使用者须自行确保其部署
+与使用符合所在司法辖区的法律法规与合法授权边界，并自行承担由此产生的一切后果。
 
-本软件随包携带兼容环境（proot 与 Alpine rootfs）。该环境的可用性、隔离
-强度与安全性由上游项目决定，本项目不对其作出任何保证。
+本软件随包携带兼容环境（proot 与 Alpine rootfs）。该环境的可用性、隔离强度与
+安全性由上游项目决定，本项目不对其作出任何保证。
 
-MIT 条款的免责声明（AS IS、免责与责任限制）适用于本软件的全部部分，
-包括上述风险场景。
+GNU GPL v3.0 第 15 条、第 16 条关于「无担保（AS IS）」与「责任限制」的声明
+适用于本软件的全部开源部分；任何超出书面商业合同约定范围的使用均不提供担保。
