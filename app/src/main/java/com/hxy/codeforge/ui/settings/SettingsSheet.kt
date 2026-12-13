@@ -77,8 +77,11 @@ import com.hxy.codeforge.ui.applyModel
 import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.SyncDialogStatusBar
+import com.hxy.codeforge.ui.common.UiLanguage
 import com.hxy.codeforge.ui.common.isLandscape
 import com.hxy.codeforge.ui.common.noRippleClickable
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 import com.hxy.codeforge.ui.deleteModel
 import com.hxy.codeforge.ui.deleteProvider
 import com.hxy.codeforge.ui.deleteSession
@@ -114,6 +117,36 @@ fun SettingsSheet(
 ) {
     val context = LocalContext.current
     var exiting by remember { mutableStateOf(false) }
+    var showExitAccessibilityDialog by remember { mutableStateOf(false) }
+
+    fun launchExit(disableAccessibility: Boolean) {
+        if (exiting) return
+        exiting = true
+        val appCtx = context.applicationContext
+        val act = context.findActivity()
+        vm.shutdownAndExit(disableAccessibility = disableAccessibility) {
+            onDismiss()
+            runCatching {
+                appCtx.getSystemService(android.app.ActivityManager::class.java)
+                    ?.appTasks
+                    ?.forEach { runCatching { it.finishAndRemoveTask() } }
+            }
+            runCatching { act?.finishAndRemoveTask() }
+            runCatching { act?.finishAffinity() }
+            // 退出延迟放在进程级主 Looper：finishAndRemoveTask 会销毁 Activity 并取消 viewModelScope，
+            // 留出 220ms 让任务移除、CoreService 销毁与 NotificationListener.requestUnbind 向系统提交。
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                {
+                    runCatching {
+                        appCtx.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+                    }
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(0)
+                },
+                220L,
+            )
+        }
+    }
 
     // null = 主列表；其余为子页 key
     var page by rememberSaveable(initialPage) { mutableStateOf<String?>(initialPage) }
@@ -192,7 +225,7 @@ fun SettingsSheet(
                     }
                 }
                 Text(
-                    text = pageTitle ?: "设置",
+                    text = pageTitle?.let(::tr) ?: tr("设置"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
@@ -261,16 +294,15 @@ fun SettingsSheet(
                                 },
                                 onExitApp = {
                                     if (!exiting) {
-                                        exiting = true
-                                        vm.shutdownAndExit {
-                                            context.findActivity()?.finishAndRemoveTask()
-                                                ?: context.findActivity()?.finishAffinity()
-                                            android.os.Process.killProcess(android.os.Process.myPid())
-                                            kotlin.system.exitProcess(0)
+                                        if (vm.isAccessibilityServiceBound()) {
+                                            showExitAccessibilityDialog = true
+                                        } else {
+                                            launchExit(disableAccessibility = false)
                                         }
                                     }
                                 },
                             )
+                            "language" -> LanguageSection()
                             "appearance" -> AppearanceSection()
                             "memory" -> MemorySection(vm)
                             "skills" -> SkillsSection(vm)
@@ -289,6 +321,51 @@ fun SettingsSheet(
                 }
             }
         }
+    }
+
+    if (showExitAccessibilityDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!exiting) showExitAccessibilityDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+            title = { Text(tr("检测到无障碍服务仍在运行")) },
+            text = {
+                Text(
+                    tr("手机操控无障碍服务由 Android 系统强绑定：若保留开启，退出后系统会立即重新拉起后台进程。\n\n建议选择「彻底杀死（停用无障碍）」以确保进程完全终止（下次使用 @phone 需重新授权无障碍）。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = !exiting,
+                    onClick = {
+                        showExitAccessibilityDialog = false
+                        launchExit(disableAccessibility = true)
+                    },
+                ) {
+                    Text(tr("彻底杀死（停用无障碍）"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    androidx.compose.material3.TextButton(
+                        enabled = !exiting,
+                        onClick = { showExitAccessibilityDialog = false },
+                    ) {
+                        Text(tr("取消"))
+                    }
+                    androidx.compose.material3.TextButton(
+                        enabled = !exiting,
+                        onClick = {
+                            showExitAccessibilityDialog = false
+                            launchExit(disableAccessibility = false)
+                        },
+                    ) {
+                        Text(tr("仅停内核"))
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -310,20 +387,21 @@ internal fun <T> AnimatedContentTransitionScope<T>.horizontalSlide(forward: Bool
     }
 
 private val PAGE_TITLES = mapOf(
-    "appearance" to "外观与交互",
-    "model" to "模型服务",
-    "memory" to "记忆",
-    "skills" to "技能",
-    "plugins" to "内置插件",
-    "mcp" to "MCP 服务",
-    "archive" to "已归档会话",
-    "env" to "运行环境",
-    "transfer" to "文件传输",
-    "storage" to "存储空间管理",
-    "phone" to "手机操控",
-    "kernel" to "内核设置",
-    "voice" to "语音输入",
-    "diag" to "诊断",
+    "language" to tr("语言"),
+    "appearance" to tr("外观与交互"),
+    "model" to tr("模型服务"),
+    "memory" to tr("记忆"),
+    "skills" to tr("技能"),
+    "plugins" to tr("内置插件"),
+    "mcp" to tr("MCP 服务"),
+    "archive" to tr("已归档会话"),
+    "env" to tr("运行环境"),
+    "transfer" to tr("文件传输"),
+    "storage" to tr("存储空间管理"),
+    "phone" to tr("手机操控"),
+    "kernel" to tr("内核设置"),
+    "voice" to tr("语音输入"),
+    "diag" to tr("诊断"),
 )
 
 /**
@@ -339,21 +417,23 @@ private fun SettingsHome(
     onOpen: (String) -> Unit,
     onExitApp: () -> Unit,
 ) {
+    val activeLang = AppSettings.language.value
     val items = listOf(
-        Triple("model", "模型服务", "模型库、供应商、添加与探测"),
-        Triple("appearance", "外观与交互", "输入框样式、背景图、模糊/亮度、文字颜色、旋转"),
-        Triple("memory", "记忆", "增删改用户记忆"),
-        Triple("skills", "技能", "技能列表与触发说明"),
-        Triple("plugins", "内置插件", "开关与用途说明"),
-        Triple("mcp", "MCP 服务", "外部 MCP 的增删与开关"),
-        Triple("archive", "已归档会话", "恢复或永久删除"),
-        Triple("env", "运行环境", "Linux 兼容环境、语言软件包"),
-        Triple("transfer", "文件传输", "导入到工作区、导出到手机 Download"),
-        Triple("storage", "存储空间管理", "查看占用分布、清理缓存与孤立目录"),
-        Triple("phone", "手机操控", "总开关、权限、能力、黑名单、确认与产物"),
-        Triple("kernel", "内核设置", "重试、权限、智能体"),
-        Triple("voice", "语音输入", "云端语音转写配置"),
-        Triple("diag", "诊断", "崩溃与环境日志、导出"),
+        Triple("model", tr("模型服务"), tr("模型库、供应商、添加与探测")),
+        Triple("appearance", tr("外观与交互"), tr("输入框样式、背景图、模糊/亮度、文字颜色、旋转")),
+        Triple("language", tr("语言"), trf("当前：{0}", activeLang.displayName)),
+        Triple("memory", tr("记忆"), tr("增删改用户记忆")),
+        Triple("skills", tr("技能"), tr("技能列表与触发说明")),
+        Triple("plugins", tr("内置插件"), tr("开关与用途说明")),
+        Triple("mcp", tr("MCP 服务"), tr("外部 MCP 的增删与开关")),
+        Triple("archive", tr("已归档会话"), tr("恢复或永久删除")),
+        Triple("env", tr("运行环境"), tr("Linux 兼容环境、语言软件包")),
+        Triple("transfer", tr("文件传输"), tr("导入到工作区、导出到手机 Download")),
+        Triple("storage", tr("存储空间管理"), tr("查看占用分布、清理缓存与孤立目录")),
+        Triple("phone", tr("手机操控"), tr("总开关、权限、能力、黑名单、确认与产物")),
+        Triple("kernel", tr("内核设置"), tr("重试、权限、智能体")),
+        Triple("voice", tr("语音输入"), tr("云端语音转写配置")),
+        Triple("diag", tr("诊断"), tr("崩溃与环境日志、导出")),
     )
     Column(modifier = Modifier.fillMaxWidth()) {
         items.forEach { (key, title, sub) ->
@@ -398,12 +478,12 @@ private fun SettingsHome(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (exiting) "正在退出 CodeForge…" else "退出 CodeForge",
+                    text = if (exiting) tr("正在退出 CodeForge…") else tr("退出 CodeForge"),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.error,
                 )
                 Text(
-                    text = "停止内核与服务并结束当前进程",
+                    text = tr("停止内核与服务并结束当前进程"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.78f),
                     modifier = Modifier.padding(top = 2.dp),
@@ -414,6 +494,54 @@ private fun SettingsHome(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.error.copy(alpha = 0.78f),
             )
+        }
+    }
+}
+
+@Composable
+private fun LanguageSection() {
+    val selected = AppSettings.language.value
+    SectionTitle(tr("界面语言"))
+    Text(
+        text = tr("仅切换应用界面显示语言，不改变 AI 对话回复、技能提示词与内核协议。"),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 12.dp),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        UiLanguage.entries.forEach { lang ->
+            val active = lang == selected
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (active) Clay.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    )
+                    .noRippleClickable { AppSettings.setLanguage(lang) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = lang.displayName,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (active) Clay else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = lang.nativeSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (active) {
+                    GlyphIcon(glyph = Glyph.Check, size = 18.dp, color = Clay, strokeWidth = 2.4.dp)
+                }
+            }
         }
     }
 }
@@ -441,13 +569,13 @@ private fun AppearanceSection() {
     var copyError by remember { mutableStateOf<String?>(null) }
 
     // 输入框外观
-    SectionTitle("输入框外观")
+    SectionTitle(tr("输入框外观"))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
-            "default" to "默认",
-            "black" to "黑色",
-            "white" to "白色",
-            "clear" to "透明",
+            "default" to tr("默认"),
+            "black" to tr("黑色"),
+            "white" to tr("白色"),
+            "clear" to tr("透明"),
         ).forEach { (id, label) ->
             ChoiceChip(label, AppSettings.inputBoxStyle.value == id) {
                 AppSettings.setInputBoxStyle(id)
@@ -455,7 +583,7 @@ private fun AppearanceSection() {
         }
     }
     Text(
-        text = "「默认」跟随主题；透明会露出背景图。样式在聊天页的输入卡上生效。",
+        text = tr("「默认」跟随主题；透明会露出背景图。样式在聊天页的输入卡上生效。"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp),
@@ -467,7 +595,7 @@ private fun AppearanceSection() {
     )
 
     // 背景图
-    SectionTitle("背景图")
+    SectionTitle(tr("背景图"))
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -479,7 +607,7 @@ private fun AppearanceSection() {
                     copyError = null
                 } else {
                     // 相册给的 uri 可能读不了（云端图片/权限），不能让用户以为选上了
-                    copyError = "读取所选图片失败，换一张本地图片试试"
+                    copyError = tr("读取所选图片失败，换一张本地图片试试")
                 }
             }
         }
@@ -492,19 +620,19 @@ private fun AppearanceSection() {
     ) {
         Text(
             text = if (bgPath.isBlank()) {
-                "未设置（默认纯色背景）"
+                tr("未设置（默认纯色背景）")
             } else {
-                "当前：${bgPath.substringAfterLast('/')}"
+                trf("当前：{0}", bgPath.substringAfterLast('/'))
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        SmallPill("选择图片") {
+        SmallPill(tr("选择图片")) {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         if (bgPath.isNotBlank()) {
-            SmallPill("清除") {
+            SmallPill(tr("清除")) {
                 AppSettings.setBackgroundImage("")
                 runCatching { java.io.File(bgPath).delete() }
             }
@@ -522,7 +650,7 @@ private fun AppearanceSection() {
     // 模糊 / 亮度
     var blur by remember { mutableFloatStateOf(AppSettings.backgroundBlur.intValue.toFloat()) }
     Text(
-        text = "背景模糊：${blur.roundToInt()} dp",
+        text = trf("背景模糊：{0} dp", blur.roundToInt()),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(top = 12.dp),
@@ -540,7 +668,7 @@ private fun AppearanceSection() {
         mutableFloatStateOf(AppSettings.backgroundBrightness.intValue.toFloat())
     }
     Text(
-        text = "背景亮度：${brightness.roundToInt()}%",
+        text = trf("背景亮度：{0}%", brightness.roundToInt()),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurface,
     )
@@ -553,15 +681,15 @@ private fun AppearanceSection() {
     )
 
     // 文字颜色
-    SectionTitle("文字颜色")
+    SectionTitle(tr("文字颜色"))
     val colorOverride = AppSettings.textColorOverride.value
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("" to "自动", "#1F1E1C" to "深色", "#FAF7F0" to "浅色").forEach { (id, label) ->
+        listOf("" to tr("自动"), "#1F1E1C" to tr("深色"), "#FAF7F0" to tr("浅色")).forEach { (id, label) ->
             ChoiceChip(label, colorOverride == id) { AppSettings.setTextColorOverride(id) }
         }
     }
     Text(
-        text = "「自动」按背景亮度决定黑/白；手动设置优先级更高。",
+        text = tr("「自动」按背景亮度决定黑/白；手动设置优先级更高。"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp),
@@ -577,7 +705,7 @@ private fun AppearanceSection() {
             // 合法才写回；半截输入不落盘，避免把主题刷成随机色
             if (v.matches(Regex("^#[0-9A-Fa-f]{6}$"))) AppSettings.setTextColorOverride(v)
         },
-        label = { Text("自定义颜色（#RRGGBB，留空=自动）") },
+        label = { Text(tr("自定义颜色（#RRGGBB，留空=自动）")) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     )
@@ -591,7 +719,7 @@ private fun AppearanceSection() {
     // 默认关闭（= 隐藏状态栏）：聊天页要的是整屏，状态栏那条会把顶栏往下压。
     // 真正的 show/hide 在 MainActivity 的 WindowInsetsController 里做，
     // 这里只落持久化值；隐藏后 safeDrawing 顶 inset 自动变 0，布局不用跟着改。
-    SectionTitle("系统状态栏")
+    SectionTitle(tr("系统状态栏"))
     val showStatusBar = AppSettings.showStatusBar.value
     Row(
         modifier = Modifier
@@ -603,12 +731,12 @@ private fun AppearanceSection() {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "显示系统状态栏",
+                text = tr("显示系统状态栏"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "关闭后 app 内容顶到屏幕最上方",
+                text = tr("关闭后 app 内容顶到屏幕最上方"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
@@ -627,7 +755,7 @@ private fun AppearanceSection() {
     )
 
     // 横屏旋转
-    SectionTitle("横屏旋转")
+    SectionTitle(tr("横屏旋转"))
     val rotateEnabled = AppSettings.rotateWithDevice.value
     Row(
         modifier = Modifier
@@ -639,12 +767,12 @@ private fun AppearanceSection() {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "横持时旋转界面",
+                text = tr("横持时旋转界面"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "开启后跟随系统方向自动旋转（竖屏手机布局、横屏平板布局）；关闭后锁定竖屏",
+                text = tr("开启后跟随系统方向自动旋转（竖屏手机布局、横屏平板布局）；关闭后锁定竖屏"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
@@ -700,23 +828,22 @@ private fun ArchiveSection(vm: ChatViewModel) {
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = "已归档会话（${state.archivedSessions.size}）",
+            text = trf("已归档会话（{0}）", state.archivedSessions.size),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        SmallPill("刷新") { vm.loadArchived() }
+        SmallPill(tr("刷新")) { vm.loadArchived() }
     }
     Text(
-        text = "归档满 10 天由内核自动永久删除（内核行为，壳侧不做定时任务）。" +
-            "这里的「永久删除」立即移除，不可恢复。",
+        text = tr("归档满 10 天由内核自动永久删除（内核行为，壳侧不做定时任务）。这里的「永久删除」立即移除，不可恢复。"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
     )
     if (state.archivedSessions.isEmpty()) {
         Text(
-            text = "（没有已归档的会话）",
+            text = tr("（没有已归档的会话）"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
@@ -729,7 +856,7 @@ private fun ArchiveSection(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = s.title,
+                    text = if (s.title == "新建会话") tr("新建会话") else s.title.ifBlank { tr("未命名会话") },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -744,7 +871,7 @@ private fun ArchiveSection(vm: ChatViewModel) {
                 }
             }
             Text(
-                text = "恢复",
+                text = tr("恢复"),
                 style = MaterialTheme.typography.labelSmall,
                 color = Clay,
                 modifier = Modifier
@@ -757,7 +884,7 @@ private fun ArchiveSection(vm: ChatViewModel) {
                     .padding(horizontal = 8.dp, vertical = 5.dp),
             )
             Text(
-                text = if (pendingDelete == s.id) "确认删除" else "永久删除",
+                text = if (pendingDelete == s.id) tr("确认删除") else tr("永久删除"),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (pendingDelete == s.id) {
                     MaterialTheme.colorScheme.error
@@ -787,14 +914,14 @@ private fun ArchiveSection(vm: ChatViewModel) {
 
 @Composable
 private fun EnvSection(context: Context) {
-    SectionTitle("兼容环境")
+    SectionTitle(tr("兼容环境"))
     LaunchedEffect(Unit) { EnvKit.refresh(context) }
     val envStatus = EnvKit.status.collectAsStateWithLifecycle().value
     val envText = when (envStatus) {
-        is EnvKit.Status.Preparing -> "准备中 ${envStatus.percent}%"
-        EnvKit.Status.Ready -> "已就绪"
+        is EnvKit.Status.Preparing -> trf("准备中 {0}%", envStatus.percent)
+        EnvKit.Status.Ready -> tr("已就绪")
         is EnvKit.Status.Failed -> envStatus.message
-        EnvKit.Status.Idle -> "未就绪"
+        EnvKit.Status.Idle -> tr("未就绪")
     }
     Row(
         modifier = Modifier
@@ -814,7 +941,7 @@ private fun EnvSection(context: Context) {
         )
         if (envStatus !is EnvKit.Status.Preparing) {
             Text(
-                text = if (envStatus is EnvKit.Status.Ready) "重新准备" else "立即准备",
+                text = if (envStatus is EnvKit.Status.Ready) tr("重新准备") else tr("立即准备"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Clay,
                 modifier = Modifier
@@ -842,10 +969,10 @@ private fun EnvSection(context: Context) {
 @Composable
 private fun VoiceSection(context: Context) {
     val keyboard = LocalSoftwareKeyboardController.current
-    SectionTitle("语音输入")
+    SectionTitle(tr("语音输入"))
 
     Text(
-        text = "语音输入只走云端识别：请在下方启用并填入 API Key（需自备），由云端完成转写。",
+        text = tr("语音输入只走云端识别：请在下方启用并填入 API Key（需自备），由云端完成转写。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 10.dp),
@@ -859,7 +986,7 @@ private fun VoiceSection(context: Context) {
     // 云端识别（硅基流动）
     // 语音识别单独一套云 API 配置：不与聊天模型供应商混用 —— 两套 Key、两套计费，
     // 共用一份配置会让「换个聊天模型」顺手把语音链路改坏，故两边互不污染。
-    SectionTitle("云端识别（硅基流动）")
+    SectionTitle(tr("云端识别（硅基流动）"))
 
     val cloudEnabled = AppSettings.sttCloudEnabled.value
     val cloudClean = AppSettings.sttCloudClean.value
@@ -905,9 +1032,9 @@ private fun VoiceSection(context: Context) {
             clean = cloudClean,
         )
         saveNotice = if (targetEnabled && trimmedKey.isNotBlank()) {
-            if (!cloudEnabled) "已保存并自动开启，立即生效" else "已保存并实时生效"
+            if (!cloudEnabled) tr("已保存并自动开启，立即生效") else tr("已保存并实时生效")
         } else {
-            "配置已保存；请填写 API Key 后使用语音输入"
+            tr("配置已保存；请填写 API Key 后使用语音输入")
         }
     }
 
@@ -924,12 +1051,12 @@ private fun VoiceSection(context: Context) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "启用云端语音识别",
+                text = tr("启用云端语音识别"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "开启且填好 Key 后，语音优先走云端转写",
+                text = tr("开启且填好 Key 后，语音优先走云端转写"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
@@ -962,7 +1089,7 @@ private fun VoiceSection(context: Context) {
             .padding(top = 8.dp),
     )
     Text(
-        text = "仅存本机加密存储；音频会发送到上面的服务地址，由云端完成转写。",
+        text = tr("仅存本机加密存储；音频会发送到上面的服务地址，由云端完成转写。"),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp),
@@ -975,7 +1102,7 @@ private fun VoiceSection(context: Context) {
             AppSettings.setSttCloudBaseUrl(it)
             saveNotice = null
         },
-        label = { Text("服务地址（默认硅基流动）") },
+        label = { Text(tr("服务地址（默认硅基流动）")) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { applyAndConfirm() }),
@@ -984,7 +1111,7 @@ private fun VoiceSection(context: Context) {
             .padding(top = 8.dp),
     )
     Text(
-        text = "默认 ${AppSettings.STT_CLOUD_DEFAULT_BASE_URL}（OpenAI 兼容 /audio/transcriptions）。",
+        text = trf("默认 {0}（OpenAI 兼容 /audio/transcriptions）。", AppSettings.STT_CLOUD_DEFAULT_BASE_URL),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp),
@@ -997,7 +1124,7 @@ private fun VoiceSection(context: Context) {
             AppSettings.setSttCloudModel(it)
             saveNotice = null
         },
-        label = { Text("模型（默认 ${AppSettings.STT_CLOUD_DEFAULT_MODEL}）") },
+        label = { Text(trf("模型（默认 {0}）", AppSettings.STT_CLOUD_DEFAULT_MODEL)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { applyAndConfirm() }),
@@ -1019,12 +1146,12 @@ private fun VoiceSection(context: Context) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "过滤情感标记（🎼😼 等）",
+                text = tr("过滤情感标记（🎼😼 等）"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "去掉 SenseVoice 插进正文的符号，只留文字",
+                text = tr("去掉 SenseVoice 插进正文的符号，只留文字"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
@@ -1043,10 +1170,10 @@ private fun VoiceSection(context: Context) {
     val readyNow = cloudEnabled && AppSettings.sttCloudApiKey.value.isNotBlank()
     Text(
         text = when {
-            readyNow -> "当前状态：已就绪并实时生效，回到聊天页即可直接使用"
-            !cloudEnabled && keyDraft.isNotBlank() -> "当前状态：已填 Key，开启开关或点下方保存即可立即生效"
-            !cloudEnabled -> "当前状态：未启用，请打开开关并填入 API Key"
-            else -> "当前状态：已开启，请填写 API Key"
+            readyNow -> tr("当前状态：已就绪并实时生效，回到聊天页即可直接使用")
+            !cloudEnabled && keyDraft.isNotBlank() -> tr("当前状态：已填 Key，开启开关或点下方保存即可立即生效")
+            !cloudEnabled -> tr("当前状态：未启用，请打开开关并填入 API Key")
+            else -> tr("当前状态：已开启，请填写 API Key")
         },
         style = MaterialTheme.typography.labelSmall,
         color = if (readyNow) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1061,7 +1188,7 @@ private fun VoiceSection(context: Context) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "保存并应用",
+            text = tr("保存并应用"),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
             color = androidx.compose.ui.graphics.Color.White,
             modifier = Modifier
@@ -1085,7 +1212,7 @@ private fun VoiceSection(context: Context) {
 
 @Composable
 private fun DiagnosticsSection() {
-    SectionTitle("诊断")
+    SectionTitle(tr("诊断"))
     DiagnosticsRow()
 }
 
@@ -1107,9 +1234,9 @@ private fun DiagnosticsRow() {
             ?.joinToString("\n\n").orEmpty()
         val env = java.io.File(dir, "env.log").takeIf { it.exists() }?.readText()?.takeLast(1500).orEmpty()
         return buildString {
-            if (crashes.isNotBlank()) append("【崩溃记录】\n$crashes\n\n")
-            if (env.isNotBlank()) append("【环境日志】\n$env\n\n")
-            if (isEmpty()) append("暂无日志（无崩溃记录、环境未跑过流水线）")
+            if (crashes.isNotBlank()) append(trf("【崩溃记录】\n{0}\n\n", crashes))
+            if (env.isNotBlank()) append(trf("【环境日志】\n{0}\n\n", env))
+            if (isEmpty()) append(tr("暂无日志（无崩溃记录、环境未跑过流水线）"))
         }
     }
 
@@ -1126,12 +1253,12 @@ private fun DiagnosticsRow() {
             ?.sortedByDescending { it.name }
             ?.forEach { sb.append("===== ${it.name} =====\n").append(it.readText()).append("\n\n") }
         java.io.File(dir, "env.log").takeIf { it.exists() }?.let {
-            sb.append("===== env.log（尾 100KB）=====\n").append(it.readText().takeLast(100 * 1024)).append("\n\n")
+            sb.append(tr("===== env.log（尾 100KB）=====\n")).append(it.readText().takeLast(100 * 1024)).append("\n\n")
         }
         java.io.File(dir, "kernel.log").takeIf { it.exists() }?.let {
-            sb.append("===== kernel.log（尾 100KB）=====\n").append(it.readText().takeLast(100 * 1024)).append("\n\n")
+            sb.append(tr("===== kernel.log（尾 100KB）=====\n")).append(it.readText().takeLast(100 * 1024)).append("\n\n")
         }
-        if (sb.isEmpty()) return "没有可导出的日志"
+        if (sb.isEmpty()) return tr("没有可导出的日志")
         val name = "CodeForge-logs-" +
             java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) +
             ".txt"
@@ -1144,28 +1271,28 @@ private fun DiagnosticsRow() {
                 val uri = context.contentResolver.insert(
                     android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     cv,
-                ) ?: return "写入下载文件夹失败"
+                ) ?: return tr("写入下载文件夹失败")
                 context.contentResolver.openOutputStream(uri)?.use {
                     it.write(sb.toString().toByteArray())
-                } ?: return "写入下载文件夹失败"
-                "已导出：Download/$name"
+                } ?: return tr("写入下载文件夹失败")
+                trf("已导出：Download/{0}", name)
             } else {
                 if (androidx.core.content.ContextCompat.checkSelfPermission(
                         context,
                         android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
                     ) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
-                    return "此系统版本导出需要存储权限，请在系统设置中授予后重试"
+                    return tr("此系统版本导出需要存储权限，请在系统设置中授予后重试")
                 }
                 val d = android.os.Environment.getExternalStoragePublicDirectory(
                     android.os.Environment.DIRECTORY_DOWNLOADS,
                 )
                 d.mkdirs()
                 java.io.File(d, name).writeText(sb.toString())
-                "已导出：Download/$name"
+                trf("已导出：Download/{0}", name)
             }
         } catch (e: Exception) {
-            "导出失败：${e.message ?: e.javaClass.simpleName}"
+            trf("导出失败：{0}", e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -1184,12 +1311,12 @@ private fun DiagnosticsRow() {
             ?.forEach { text.append("===== ${it.name} =====\n").append(it.readText()).append("\n\n") }
         listOf("env.log", "kernel.log").forEach { n ->
             java.io.File(dir, n).takeIf { it.exists() }?.let {
-                text.append("===== $n（尾 100KB）=====\n")
+                text.append(trf("===== {0}（尾 100KB）=====\n", n))
                     .append(it.readText().takeLast(100 * 1024)).append("\n\n")
             }
         }
         if (text.isEmpty()) {
-            exportResult = "没有可发送的日志"
+            exportResult = tr("没有可发送的日志")
             return
         }
         val name = "CodeForge-logs-" +
@@ -1207,14 +1334,14 @@ private fun DiagnosticsRow() {
             val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                putExtra(android.content.Intent.EXTRA_SUBJECT, "CodeForge 诊断日志")
+                putExtra(android.content.Intent.EXTRA_SUBJECT, tr("CodeForge 诊断日志"))
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(
-                android.content.Intent.createChooser(send, "发送日志"),
+                android.content.Intent.createChooser(send, tr("发送日志")),
             )
         }.onFailure {
-            exportResult = "发送失败：${it.message ?: it.javaClass.simpleName}"
+            exportResult = trf("发送失败：{0}", it.message ?: it.javaClass.simpleName)
         }
     }
 
@@ -1229,13 +1356,13 @@ private fun DiagnosticsRow() {
     Column(modifier = Modifier.padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "崩溃与环境日志",
+                text = tr("崩溃与环境日志"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "导出",
+                text = tr("导出"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Clay,
                 modifier = Modifier
@@ -1249,7 +1376,7 @@ private fun DiagnosticsRow() {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             Text(
-                text = "发送",
+                text = tr("发送"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Clay,
                 modifier = Modifier
@@ -1260,7 +1387,7 @@ private fun DiagnosticsRow() {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             Text(
-                text = if (expanded) "收起" else "查看",
+                text = if (expanded) tr("收起") else tr("查看"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Clay,
                 modifier = Modifier
@@ -1274,7 +1401,7 @@ private fun DiagnosticsRow() {
             if (expanded) {
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "复制",
+                    text = tr("复制"),
                     style = MaterialTheme.typography.labelMedium,
                     color = Clay,
                     modifier = Modifier
@@ -1390,7 +1517,7 @@ internal fun BackRow(onBack: () -> Unit) {
         GlyphIcon(Glyph.Back, 16.dp, Clay, strokeWidth = 2.4.dp)
         Spacer(Modifier.width(6.dp))
         Text(
-            text = "返回",
+            text = tr("返回"),
             style = MaterialTheme.typography.bodyMedium,
             color = Clay,
         )

@@ -60,6 +60,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 internal data class InstalledAppEntry(
     val packageName: String,
@@ -123,11 +125,11 @@ internal fun BlacklistPickerDialog(
         title = {
             Column {
                 Text(
-                    text = "应用黑名单（已选 ${excludedPackages.size} 个）",
+                    text = trf("应用黑名单（已选 {0} 个）", excludedPackages.size),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "进入已勾选应用时将自动停止所有屏幕观察与操控动作。",
+                    text = tr("进入已勾选应用时将自动停止所有屏幕观察与操控动作。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
@@ -139,7 +141,7 @@ internal fun BlacklistPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索应用名称或包名") },
+                    placeholder = { Text(tr("搜索应用名称或包名")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -150,7 +152,7 @@ internal fun BlacklistPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "显示系统组件",
+                        text = tr("显示系统组件"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -179,7 +181,7 @@ internal fun BlacklistPickerDialog(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "没有匹配的应用",
+                            text = tr("没有匹配的应用"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -219,7 +221,7 @@ internal fun BlacklistPickerDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = app.packageName + if (app.isSystem) " · 系统" else "",
+                                        text = if (app.isSystem) trf("{0} · 系统", app.packageName) else app.packageName,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -234,7 +236,7 @@ internal fun BlacklistPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("完成", color = Clay, fontWeight = FontWeight.SemiBold)
+                Text(tr("完成"), color = Clay, fontWeight = FontWeight.SemiBold)
             }
         },
     )
@@ -270,7 +272,7 @@ internal fun ArtifactPreviewDialog(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
         title = {
             Text(
-                text = "${artifact.type.label} · ${artifact.fileName}",
+                text = trf("{0} · {1}", tr(artifact.type.label), artifact.fileName),
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -293,15 +295,15 @@ internal fun ArtifactPreviewDialog(
                 val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
                 Text(
                     text = buildString {
-                        appendLine("路径：${artifact.workspacePath}")
-                        appendLine("大小：${EnvKit.formatFileSize(artifact.sizeBytes)}")
+                        appendLine(trf("路径：{0}", artifact.workspacePath))
+                        appendLine(trf("大小：{0}", EnvKit.formatFileSize(artifact.sizeBytes)))
                         if (artifact.width > 0 && artifact.height > 0) {
-                            appendLine("尺寸：${artifact.width} × ${artifact.height}")
+                            appendLine(trf("尺寸：{0} × {1}", artifact.width, artifact.height))
                         }
                         if (artifact.durationMs > 0) {
-                            appendLine("时长：${String.format(Locale.US, "%.1f", artifact.durationMs / 1000.0)} 秒")
+                            appendLine(trf("时长：{0} 秒", String.format(Locale.US, "%.1f", artifact.durationMs / 1000.0)))
                         }
-                        append("生成时间：${fmt.format(Date(artifact.createdAtMs))}")
+                        append(trf("生成时间：{0}", fmt.format(Date(artifact.createdAtMs))))
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -310,18 +312,18 @@ internal fun ArtifactPreviewDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ActionChip("系统打开", Modifier.weight(1f), onOpen)
-                    ActionChip("分享", Modifier.weight(1f), onShare)
-                    ActionChip("导出下载", Modifier.weight(1f), onExport)
+                    ActionChip(tr("系统打开"), Modifier.weight(1f), onOpen)
+                    ActionChip(tr("分享"), Modifier.weight(1f), onShare)
+                    ActionChip(tr("导出下载"), Modifier.weight(1f), onExport)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onDismiss) { Text(tr("关闭")) }
         },
         dismissButton = {
             TextButton(onClick = onDelete) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
+                Text(tr("删除"), color = MaterialTheme.colorScheme.error)
             }
         },
     )
@@ -395,12 +397,12 @@ internal fun AppSkillLibraryDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "应用技能库 (${skills.size})",
+                    text = trf("应用技能库 ({0})", skills.size),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 TextButton(onClick = { creatingNew = true }) {
-                    Text("+ 新建", color = Clay, fontWeight = FontWeight.SemiBold)
+                    Text(tr("+ 新建"), color = Clay, fontWeight = FontWeight.SemiBold)
                 }
             }
         },
@@ -409,13 +411,13 @@ internal fun AppSkillLibraryDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("按应用名、包名或关键词筛选") },
+                    placeholder = { Text(tr("按应用名、包名或关键词筛选")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (filtered.isEmpty()) {
                     Text(
-                        text = "未找到匹配的应用技能，可点击右上角「+ 新建」或「导入」。",
+                        text = tr("未找到匹配的应用技能，可点击右上角「+ 新建」或「导入」。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -450,7 +452,7 @@ internal fun AppSkillLibraryDialog(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = skill.source.label,
+                                            text = tr(skill.source.label),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Clay,
                                             modifier = Modifier
@@ -489,12 +491,12 @@ internal fun AppSkillLibraryDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("完成", color = Clay, fontWeight = FontWeight.SemiBold)
+                Text(tr("完成"), color = Clay, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onImportClick) {
-                Text("导入 .md/.yaml")
+                Text(tr("导入 .md/.yaml"))
             }
         },
     )
@@ -558,9 +560,9 @@ private fun AppSkillEditorDialog(
         title = {
             Text(
                 text = when {
-                    initial == null -> "新建应用技能"
-                    initial.source == PhoneAppSkillSource.BUILTIN -> "查看 / 覆写「${initial.name}」"
-                    else -> "编辑「${initial.name}」"
+                    initial == null -> tr("新建应用技能")
+                    initial.source == PhoneAppSkillSource.BUILTIN -> trf("查看 / 覆写「{0}」", initial.name)
+                    else -> trf("编辑「{0}」", initial.name)
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -576,45 +578,45 @@ private fun AppSkillEditorDialog(
                 OutlinedTextField(
                     value = id,
                     onValueChange = { id = it },
-                    label = { Text("技能 ID（英文/短横线）") },
+                    label = { Text(tr("技能 ID（英文/短横线）")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("应用名称") },
+                    label = { Text(tr("应用名称")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = desc,
                     onValueChange = { desc = it },
-                    label = { Text("一句话简介（先暴露给模型）") },
+                    label = { Text(tr("一句话简介（先暴露给模型）")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = packagesText,
                     onValueChange = { packagesText = it },
-                    label = { Text("包名列表（逗号分隔，支持 .* 通配）") },
+                    label = { Text(tr("包名列表（逗号分隔，支持 .* 通配）")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = appNamesText,
                     onValueChange = { appNamesText = it },
-                    label = { Text("应用别名（逗号分隔）") },
+                    label = { Text(tr("应用别名（逗号分隔）")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = tagsText,
                     onValueChange = { tagsText = it },
-                    label = { Text("标签（逗号分隔）") },
+                    label = { Text(tr("标签（逗号分隔）")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    label = { Text("Markdown 操作经验正文") },
+                    label = { Text(tr("Markdown 操作经验正文")) },
                     minLines = 5,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -640,7 +642,7 @@ private fun AppSkillEditorDialog(
                 },
             ) {
                 Text(
-                    if (initial?.source == PhoneAppSkillSource.BUILTIN) "保存为自定义覆写" else "保存",
+                    if (initial?.source == PhoneAppSkillSource.BUILTIN) tr("保存为自定义覆写") else tr("保存"),
                     color = Clay,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -650,11 +652,11 @@ private fun AppSkillEditorDialog(
             Row {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
-                        Text("删除", color = MaterialTheme.colorScheme.error)
+                        Text(tr("删除"), color = MaterialTheme.colorScheme.error)
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("取消")
+                    Text(tr("取消"))
                 }
             }
         },

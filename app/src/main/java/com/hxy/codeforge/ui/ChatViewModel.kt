@@ -67,6 +67,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /** 界面全部状态。单一数据源，UI 只读不写。 */
 data class ChatUiState(
@@ -197,7 +199,7 @@ internal fun isAttachmentLimitError(detail: String): Boolean =
     }
 
 internal fun attachmentLimitBanner(detail: String): Banner = Banner(
-    text = "上传受限（${detail.trim().take(80)}），请前往「设置 → 文件传输」直接将文件上传至工作区",
+    text = trf("上传受限（{0}），请前往「设置 → 文件传输」直接将文件上传至工作区", detail.trim().take(80)),
     isError = true,
     openFileTransfer = true,
 )
@@ -436,7 +438,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     it.copy(
                         running = false,
                         banner = Banner(
-                            "内核异常：${kernel.reason.take(80)}",
+                            trf("内核异常：{0}", kernel.reason.take(80)),
                             isError = true,
                             retryable = true,
                         ),
@@ -582,7 +584,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                         s.sessions.map { if (it.id == e.sessionId) it.copy(busy = false) else it },
                     )
                 }
-                if (wasBusy) notifyDone("任务完成", "会话「${title.ifBlank { "新建会话" }}」已完成", e.sessionId)
+                if (wasBusy) notifyDone(tr("任务完成"), trf("会话「{0}」已完成", title.ifBlank { tr("新建会话") }), e.sessionId)
             }
 
             else -> Unit // 正文/工具/思考等输出：后台的丢弃，不进当前消息流
@@ -682,7 +684,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                             // 避免重连后点一个已经不存在于服务端的 approval_id。
                             approvals = emptyList(),
                             banner = Banner(
-                                "内核连接中断，正在重连（第 ${event.attempt} 次）",
+                                trf("内核连接中断，正在重连（第 {0} 次）", event.attempt),
                                 isError = false,
                                 retryable = true,
                             ),
@@ -774,9 +776,9 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 planPending = false
                 // 刚才在跑才通知：前台用户自己在看，不需要；hidden 时这条就是完成信号
                 val wasRunning = _state.value.running
-                val doneTitle = _state.value.title.ifBlank { "新建会话" }
+                val doneTitle = _state.value.title.ifBlank { tr("新建会话") }
                 _state.update { it.foldIdle(event.sessionId, showPlan) }
-                if (wasRunning) notifyDone("任务完成", "会话「$doneTitle」已完成", event.sessionId)
+                if (wasRunning) notifyDone(tr("任务完成"), trf("会话「{0}」已完成", doneTitle), event.sessionId)
                 PhoneTaskController.markTurnCompleted()
             }
 
@@ -911,8 +913,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 val oldStatus = _state.value.tasks.firstOrNull { it.id == event.id }?.status
                 refreshTasks()
                 if (event.status != "running" && (oldStatus == null || oldStatus == "running")) {
-                    val outcome = if (event.exitCode == 0) "已完成" else "已退出（码 ${event.exitCode}）"
-                    notifyDone("后台任务", "任务 ${event.id.take(8)}…$outcome", _state.value.currentSessionId)
+                    val outcome = if (event.exitCode == 0) tr("已完成") else trf("已退出（码 {0}）", event.exitCode)
+                    notifyDone(tr("后台任务"), trf("任务 {0}…{1}", event.id.take(8), outcome), _state.value.currentSessionId)
                 }
             }
 
@@ -983,12 +985,12 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         // 内核允许「纯附件无文本」；壳同样放行
         if (trimmed.isEmpty() && attachments.isEmpty()) return
         if (transport == null) {
-            _state.update { it.copy(banner = Banner("内核启动中，稍候再发", isError = false)) }
+            _state.update { it.copy(banner = Banner(tr("内核启动中，稍候再发"), isError = false)) }
             return
         }
         val mentionsPhone = PhoneTaskController.isExplicitPhoneTrigger(trimmed)
         if (trimmed.contains("@phone", ignoreCase = true) && !PhoneControlPrefs.config.value.masterEnabled) {
-            val msg = "请先在「设置 → 手机操控」中打开总开关以启用 @phone 工具，再发送任务"
+            val msg = tr("请先在「设置 → 手机操控」中打开总开关以启用 @phone 工具，再发送任务")
             _state.update { it.copy(banner = Banner(msg, isError = true)) }
             toast(msg)
             return
@@ -1006,12 +1008,12 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         val targetEditId = _state.value.editMessageId
         if (back != null) {
             if (trimmed.isEmpty()) {
-                toast("编辑后的内容不能为空", isError = true)
+                toast(tr("编辑后的内容不能为空"), isError = true)
                 return
             }
             if (attachments.any { java.io.File(it).isAbsolute }) {
                 clearEdit()
-                toast("编辑重发暂不支持新增本地附件，请取消后直接发送", isError = true)
+                toast(tr("编辑重发暂不支持新增本地附件，请取消后直接发送"), isError = true)
                 return
             }
             val wireText = buildWireText(trimmed, _state.value.attachedElements)
@@ -1021,7 +1023,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 s.copy(
                     banner = null,
                     running = true,
-                    pendingStage = "正在回溯并重新生成…",
+                    pendingStage = tr("正在回溯并重新生成…"),
                     approvals = emptyList(),
                     attachedElements = emptyList(),
                     messages = truncateMessagesForEdit(s.messages, targetEditId, back, trimmed),
@@ -1065,9 +1067,9 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     private suspend fun deliver(req: PendingSend) {
         val t = transport ?: return
         val initialStage = when {
-            !_state.value.connected -> "正在启动或连接内核…"
-            newSessionGate != null || _state.value.currentSessionId.isBlank() -> "正在准备会话…"
-            else -> "正在连接模型，等待响应…"
+            !_state.value.connected -> tr("正在启动或连接内核…")
+            newSessionGate != null || _state.value.currentSessionId.isBlank() -> tr("正在准备会话…")
+            else -> tr("正在连接模型，等待响应…")
         }
         val bubbleId = "m-${seq.incrementAndGet()}"
         _state.update { s ->
@@ -1102,7 +1104,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
         }
         if (req.attachments.isNotEmpty()) {
-            _state.update { it.copy(pendingStage = "正在上传附件…") }
+            _state.update { it.copy(pendingStage = tr("正在上传附件…")) }
         }
         val outcome = uploadAttachments(req.attachments, workspaceDir) ?: run {
             _state.update { it.copy(pendingStage = "") }
@@ -1133,14 +1135,14 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             _state.update {
                 it.copy(
                     banner = Banner(
-                        "${outcome.directImports.size} 个大文件已自动直传至工作区 imports/",
+                        trf("{0} 个大文件已自动直传至工作区 imports/", outcome.directImports.size),
                         isError = false,
                     )
                 )
             }
             appendNoteBeforeInjectedMarkers(req.text, note)
         }
-        _state.update { it.copy(pendingStage = "已发送，正在等待模型响应…") }
+        _state.update { it.copy(pendingStage = tr("已发送，正在等待模型响应…")) }
         t.setCurrentSession(sid)
         t.sendMessage(wireText, outcome.wireAttachments)
         // 元素已经随这条消息走了 —— 清掉待发列表，输入卡上的 chip 一并消失。
@@ -1165,14 +1167,14 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 // 超时要把闸门撤掉，否则后续每条消息都白等 8 秒
                 if (newSessionGate === gate) newSessionGate = null
                 _state.update {
-                    it.copy(banner = Banner("新建会话没有响应，请检查内核连接后重试", isError = true))
+                    it.copy(banner = Banner(tr("新建会话没有响应，请检查内核连接后重试"), isError = true))
                 }
             }
             return sid
         }
         val sid = _state.value.currentSessionId
         if (sid.isBlank()) {
-            _state.update { it.copy(banner = Banner("会话尚未就绪，稍候再发", isError = true)) }
+            _state.update { it.copy(banner = Banner(tr("会话尚未就绪，稍候再发"), isError = true)) }
             return null
         }
         return sid
@@ -1197,7 +1199,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             installBuiltinSkills(root)
             when (val r = a.setWorkspace(root)) {
                 is KernelApi.ApiResult.Ok -> _state.update {
-                    it.copy(currentWorkspace = root, currentWorkspaceName = "应用私有空间")
+                    it.copy(currentWorkspace = root, currentWorkspaceName = tr("应用私有空间"))
                 }
 
                 is KernelApi.ApiResult.Err -> {
@@ -1210,7 +1212,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         if (!t.newSession()) {
             // WS 没连上（或刚断）：帧发不出去。不提示的话用户只会觉得按钮坏了。
             newSessionGate = null
-            _state.update { it.copy(banner = Banner("连接尚未就绪，稍等一下再试", isError = true)) }
+            _state.update { it.copy(banner = Banner(tr("连接尚未就绪，稍等一下再试"), isError = true)) }
             return null
         }
         return gate
@@ -1237,7 +1239,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     ): UploadOutcome? {
         if (paths.isEmpty()) return UploadOutcome(emptyList(), emptyList(), emptyList())
         val a = api ?: run {
-            _state.update { it.copy(banner = Banner("内核未连接，附件无法发送", isError = true)) }
+            _state.update { it.copy(banner = Banner(tr("内核未连接，附件无法发送"), isError = true)) }
             return null
         }
         val wireAttachments = ArrayList<String>(paths.size)
@@ -1271,7 +1273,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 continue
             }
             if (!f.isFile) {
-                _state.update { it.copy(banner = Banner("附件不存在：${f.name}", isError = true)) }
+                _state.update { it.copy(banner = Banner(trf("附件不存在：{0}", f.name), isError = true)) }
                 return null
             }
             val size = f.length()
@@ -1288,7 +1290,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     if (isAttachmentLimitError(r.message)) {
                         if (!fallbackDirectImport(f, r.message)) return null
                     } else {
-                        _state.update { it.copy(banner = Banner("附件上传失败：${r.message}", isError = true)) }
+                        _state.update { it.copy(banner = Banner(trf("附件上传失败：{0}", r.message), isError = true)) }
                         return null
                     }
                 }
@@ -1336,7 +1338,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
 
     fun stop() {
         awaitingEditRerun = false
-        PhoneTaskController.stop("用户已停止当前任务", stopAgentTurn = false)
+        PhoneTaskController.stop(tr("用户已停止当前任务"), stopAgentTurn = false)
         transport?.cancel()
         _state.update { s ->
             s.copy(
@@ -1390,7 +1392,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     internal var seededDeepSeek = false
 
     internal fun bannerNoKernel() {
-        _state.update { it.copy(banner = Banner("内核未连接，此项暂不可用", isError = false)) }
+        _state.update { it.copy(banner = Banner(tr("内核未连接，此项暂不可用"), isError = false)) }
     }
 
     fun dismissBanner() = _state.update { it.copy(banner = null) }
@@ -1398,25 +1400,46 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     /** 手动重启内核进程（处理传输层自愈无法恢复的进程卡死或未拉起）。 */
     fun retryKernel() {
         CoreService.restart(getApplication())
-        _state.update { it.copy(banner = Banner("正在重新启动内核…", isError = false)) }
+        _state.update { it.copy(banner = Banner(tr("正在重新启动内核…"), isError = false)) }
     }
 
-    /** 主动停掉全部后台任务、内置 MCP、传输连接与内核子进程后回调销毁进程。 */
-    fun shutdownAndExit(onReadyToKill: () -> Unit) {
+    /** 判断无障碍服务当前是否由系统绑定在主进程中（绑定态下杀进程会被 system_server 自动拉起）。 */
+    fun isAccessibilityServiceBound(): Boolean =
+        com.hxy.codeforge.phone.PhoneObservationService.active != null
+
+    /** 主动停掉全部后台任务、内置 MCP、传输连接、通知绑定与内核子进程后回调销毁进程。 */
+    fun shutdownAndExit(
+        disableAccessibility: Boolean = false,
+        onReadyToKill: () -> Unit,
+    ) {
         viewModelScope.launch {
-            runCatching { transport?.cancel() }
-            LiveTransport.current = null
-            runCatching { transport?.disconnect() }
-            runCatching {
-                com.hxy.codeforge.phone.PhoneTaskController.stop(
-                    reason = "退出 CodeForge",
-                    stopAgentTurn = false,
-                )
-                com.hxy.codeforge.phone.PhoneTaskController.cancelTaskNotification()
-                com.hxy.codeforge.phone.PhoneToolDispatcher.stopServer()
-            }
-            withContext(Dispatchers.IO) {
-                CoreService.stopNow(getApplication())
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { transport?.cancel() }
+                LiveTransport.current = null
+                runCatching { transport?.shutdown() }
+                runCatching {
+                    val phStatus = com.hxy.codeforge.phone.PhoneTaskController.state.value.status
+                    if (phStatus == com.hxy.codeforge.phone.PhoneTaskStatus.RUNNING ||
+                        phStatus == com.hxy.codeforge.phone.PhoneTaskStatus.PAUSED
+                    ) {
+                        com.hxy.codeforge.phone.PhoneTaskController.stop(
+                            reason = "退出 CodeForge",
+                            stopAgentTurn = false,
+                        )
+                    }
+                    com.hxy.codeforge.phone.PhoneTaskController.cancelTaskNotification()
+                    com.hxy.codeforge.phone.PhoneMediaController.stopAllOnAbort()
+                    com.hxy.codeforge.phone.PhoneToolDispatcher.stopServer()
+                }
+                if (disableAccessibility) {
+                    runCatching {
+                        com.hxy.codeforge.phone.PhoneObservationService.active?.disableSelf()
+                    }
+                }
+                runCatching {
+                    com.hxy.codeforge.phone.PhoneNotificationService.active?.requestUnbind()
+                }
+                CoreService.stopAndAwaitDestroy(getApplication())
             }
             onReadyToKill()
         }

@@ -57,6 +57,8 @@ import com.hxy.codeforge.model.TodoStatus
 import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 状态提示条与任务弹窗（对应内核 goal / todo / subagent 帧）：
@@ -91,11 +93,11 @@ fun GoalStrip(goal: com.hxy.codeforge.model.GoalStatus?, modifier: Modifier = Mo
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
         val label = when (verdict) {
-            "PASS" -> "已验证通过"
-            "FAIL" -> "未达成"
-            "BLOCKED" -> "无法观察"
-            "SKIP" -> "无可观察面"
-            else -> if (g.open) "验证中" else ""
+            "PASS" -> tr("已验证通过")
+            "FAIL" -> tr("未达成")
+            "BLOCKED" -> tr("无法观察")
+            "SKIP" -> tr("无可观察面")
+            else -> if (g.open) tr("验证中") else ""
         }
         Row(
             modifier = Modifier
@@ -105,13 +107,13 @@ fun GoalStrip(goal: com.hxy.codeforge.model.GoalStatus?, modifier: Modifier = Mo
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "目标",
+                text = tr("目标"),
                 style = MaterialTheme.typography.labelSmall,
                 color = color,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = g.goal.ifBlank { "目标已关闭" },
+                    text = g.goal.ifBlank { tr("目标已关闭") },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -136,7 +138,7 @@ fun GoalStrip(goal: com.hxy.codeforge.model.GoalStatus?, modifier: Modifier = Mo
                         append('/')
                         append(if (g.maxRounds > 0) g.maxRounds else "?")
                     }
-                    if (g.exhausted) append(" · 预算用尽")
+                    if (g.exhausted) append(tr(" · 预算用尽"))
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = color,
@@ -179,7 +181,7 @@ fun TaskListDialog(
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
-                    text = "任务清单",
+                    text = tr("任务清单"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -228,7 +230,7 @@ fun TaskListDialog(
 
             if (todos.isEmpty()) {
                 Text(
-                    text = "暂无任务。模型开始分步执行时会在这里出现清单。",
+                    text = tr("暂无任务。模型开始分步执行时会在这里出现清单。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
@@ -250,7 +252,7 @@ fun TaskListDialog(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(onClick = onDismiss) {
-                    Text("关闭", color = Clay)
+                    Text(tr("关闭"), color = Clay)
                 }
             }
         }
@@ -353,9 +355,9 @@ private fun SubagentCard(task: SubagentTask) {
         else -> Color(0xFF3E9B4F)
     }
     val modeLabel = when (task.mode) {
-        "explore" -> "探查"
-        "implement" -> "实现"
-        "verify" -> "验证"
+        "explore" -> tr("探查")
+        "implement" -> tr("实现")
+        "verify" -> tr("验证")
         else -> task.mode
     }
 
@@ -399,7 +401,7 @@ private fun SubagentCard(task: SubagentTask) {
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "子智能体 · $modeLabel",
+                text = trf("子智能体 · {0}", modeLabel),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,

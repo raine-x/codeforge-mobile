@@ -42,6 +42,7 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * 输入卡上方的「多页操作」选择框（@plan 计划书触发后由内核侧给出）。
@@ -92,7 +93,7 @@ fun ActionPanel(
                 SelectionMark(selected = selected, onClick = { selected = !selected })
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = state.title,
+                    text = tr(state.title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -156,7 +157,7 @@ fun ActionPanel(
                         Box {
                             if (extra.isEmpty()) {
                                 Text(
-                                    text = "补充要求（可留空）",
+                                    text = tr("补充要求（可留空）"),
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

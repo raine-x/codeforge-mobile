@@ -1,6 +1,7 @@
 package com.hxy.codeforge.ui
 
 import androidx.activity.compose.BackHandler
+import com.hxy.codeforge.ui.settings.AppSettings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -109,6 +110,8 @@ import com.hxy.codeforge.ui.theme.SerifDisplay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 应用根布局。
@@ -205,7 +208,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
             ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             appCtx.startActivity(intent)
         }.onFailure {
-            notice = Banner("没有可用的浏览器", isError = true)
+            notice = Banner(tr("没有可用的浏览器"), isError = true)
         }
     }
 
@@ -299,7 +302,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
         if (showFileManager) {
             FileManagerSheet(
                 activeWorkspaceRoot = attachmentRoot,
-                activeWorkspaceLabel = state.currentWorkspaceName.ifBlank { "应用私有空间" },
+                activeWorkspaceLabel = state.currentWorkspaceName.ifBlank { tr("应用私有空间") },
                 initialRoot = fileManagerInitialRoot,
                 projects = state.projects,
                 pickerMode = fileManagerPickerMode,
@@ -453,7 +456,7 @@ private fun EnvPreparingOverlay() {
             FlameMark(size = 52.dp, color = Clay, deepColor = ClayDeep, animated = true)
             Spacer(Modifier.height(22.dp))
             Text(
-                text = "环境准备中",
+                text = tr("环境准备中"),
                 style = SerifDisplay.copy(fontSize = 22.sp),
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -536,7 +539,7 @@ private fun CompactLayout(
     if (rewindDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { rewindDialog = false },
-            title = { Text("回滚文件到断点") },
+            title = { Text(tr("回滚文件到断点")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -557,7 +560,7 @@ private fun CompactLayout(
                                 .padding(10.dp),
                         ) {
                             Text(
-                                "重试未完成的轮次（保留提问、回退文件）",
+                                tr("重试未完成的轮次（保留提问、回退文件）"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -566,7 +569,7 @@ private fun CompactLayout(
                     }
                     if (state.checkpoints.isEmpty()) {
                         Text(
-                            "暂无检查点（执行过文件改动的步骤才会产生）。",
+                            tr("暂无检查点（执行过文件改动的步骤才会产生）。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -586,7 +589,7 @@ private fun CompactLayout(
                                 .padding(10.dp),
                         ) {
                             Text(
-                                "步骤 ${cp.step} · ${cp.files} 个文件 · $time",
+                                trf("步骤 {0} · {1} 个文件 · {2}", cp.step, cp.files, time),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -605,14 +608,14 @@ private fun CompactLayout(
             },
             confirmButton = {},
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { rewindDialog = false }) { Text("关闭") }
+                androidx.compose.material3.TextButton(onClick = { rewindDialog = false }) { Text(tr("关闭")) }
             },
         )
     }
     if (renameDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { renameDialog = false },
-            title = { Text("重命名对话") },
+            title = { Text(tr("重命名对话")) },
             text = {
                 androidx.compose.material3.OutlinedTextField(
                     value = renameText,
@@ -624,10 +627,10 @@ private fun CompactLayout(
                 androidx.compose.material3.TextButton(onClick = {
                     vm.renameSession(state.currentSessionId, renameText.trim())
                     renameDialog = false
-                }) { Text("保存") }
+                }) { Text(tr("保存")) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { renameDialog = false }) { Text("取消") }
+                androidx.compose.material3.TextButton(onClick = { renameDialog = false }) { Text(tr("取消")) }
             },
         )
     }
@@ -692,7 +695,7 @@ private fun CompactLayout(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             TopBar(
-                title = state.title,
+                title = if (state.title == "新建会话") tr("新建会话") else state.title,
                 connected = state.connected,
                 onMenuClick = { scope.launch { drawerState.open() } },
                 onNewChat = vm::createSession,
@@ -827,7 +830,7 @@ private fun TwoPaneLayout(
     if (rewindDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { rewindDialog = false },
-            title = { Text("回滚文件到断点") },
+            title = { Text(tr("回滚文件到断点")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -848,7 +851,7 @@ private fun TwoPaneLayout(
                                 .padding(10.dp),
                         ) {
                             Text(
-                                "重试未完成的轮次（保留提问、回退文件）",
+                                tr("重试未完成的轮次（保留提问、回退文件）"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -857,7 +860,7 @@ private fun TwoPaneLayout(
                     }
                     if (state.checkpoints.isEmpty()) {
                         Text(
-                            "暂无检查点（执行过文件改动的步骤才会产生）。",
+                            tr("暂无检查点（执行过文件改动的步骤才会产生）。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -877,7 +880,7 @@ private fun TwoPaneLayout(
                                 .padding(10.dp),
                         ) {
                             Text(
-                                "步骤 ${cp.step} · ${cp.files} 个文件 · $time",
+                                trf("步骤 {0} · {1} 个文件 · {2}", cp.step, cp.files, time),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -896,14 +899,14 @@ private fun TwoPaneLayout(
             },
             confirmButton = {},
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { rewindDialog = false }) { Text("关闭") }
+                androidx.compose.material3.TextButton(onClick = { rewindDialog = false }) { Text(tr("关闭")) }
             },
         )
     }
     if (renameDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { renameDialog = false },
-            title = { Text("重命名对话") },
+            title = { Text(tr("重命名对话")) },
             text = {
                 androidx.compose.material3.OutlinedTextField(
                     value = renameText,
@@ -915,10 +918,10 @@ private fun TwoPaneLayout(
                 androidx.compose.material3.TextButton(onClick = {
                     vm.renameSession(state.currentSessionId, renameText.trim())
                     renameDialog = false
-                }) { Text("保存") }
+                }) { Text(tr("保存")) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { renameDialog = false }) { Text("取消") }
+                androidx.compose.material3.TextButton(onClick = { renameDialog = false }) { Text(tr("取消")) }
             },
         )
     }
@@ -978,7 +981,7 @@ private fun TwoPaneLayout(
 
         Column(modifier = Modifier.weight(1f)) {
             TopBar(
-                title = state.title,
+                title = if (state.title == "新建会话") tr("新建会话") else state.title,
                 connected = state.connected,
                 onMenuClick = null,
                 // 三横线在主界面顶栏：收起侧栏后主区占满，它跟着主区走才找得到
@@ -1130,7 +1133,8 @@ private fun ChatBody(
  */
 @Composable
 private fun GreetingHome() {
-    val greetings = remember { buildGreetings() }
+    val lang = AppSettings.language.value
+    val greetings = remember(lang) { buildGreetings() }
     var index by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -1172,18 +1176,18 @@ private fun GreetingHome() {
 private fun buildGreetings(): List<String> {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val base = when (hour) {
-        in 5..10 -> "早上好"
-        in 11..12 -> "中午好"
-        in 13..17 -> "下午好"
-        in 18..22 -> "晚上好"
-        else -> "夜深了"
+        in 5..10 -> tr("早上好")
+        in 11..12 -> tr("中午好")
+        in 13..17 -> tr("下午好")
+        in 18..22 -> tr("晚上好")
+        else -> tr("夜深了")
     }
     return listOf(
-        "一切都好吗？",
-        "今天想做点什么？",
-        "有什么可以帮你的？",
-        "准备从哪里开始？",
-    ).map { "$base，$it" }
+        tr("一切都好吗？"),
+        tr("今天想做点什么？"),
+        tr("有什么可以帮你的？"),
+        tr("准备从哪里开始？"),
+    ).map { trf("{0}，{1}", base, it) }
 }
 
 // 公共件
@@ -1214,9 +1218,9 @@ private fun TopBar(
     projectName: String = "",
     switching: Boolean = false,
     running: Boolean = false,
-    todoLabel: String = "任务清单",
+    todoLabel: String = tr("任务清单"),
     onOpenTodos: () -> Unit = {},
-    taskLabel: String = "后台任务",
+    taskLabel: String = tr("后台任务"),
     onOpenTasks: () -> Unit = {},
     onOpenFiles: () -> Unit = {},
 ) {
@@ -1294,7 +1298,7 @@ private fun TopBar(
                         )
                     }
                     Text(
-                        text = projectName.ifBlank { if (switching) "切换工作区…" else "" },
+                        text = projectName.ifBlank { if (switching) tr("切换工作区…") else "" },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1306,7 +1310,7 @@ private fun TopBar(
 
         if (!connected) {
             Text(
-                text = "未连接",
+                text = tr("未连接"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(end = 4.dp),
@@ -1349,29 +1353,29 @@ private fun TopBar(
                     ),
                 ) {
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("新建对话") },
+                        text = { Text(tr("新建对话")) },
                         onClick = { menuOpen = false; onNewChat() },
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("重命名对话") },
+                        text = { Text(tr("重命名对话")) },
                         onClick = { menuOpen = false; onRename() },
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("分享整段对话") },
+                        text = { Text(tr("分享整段对话")) },
                         onClick = { menuOpen = false; onShare() },
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("创建对话分支") },
+                        text = { Text(tr("创建对话分支")) },
                         onClick = { menuOpen = false; onBranch() },
                     )
                     if (onContinueTurn != null) {
                         androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("继续上一轮") },
+                            text = { Text(tr("继续上一轮")) },
                             onClick = { menuOpen = false; onContinueTurn() },
                         )
                     }
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("回滚文件到断点…") },
+                        text = { Text(tr("回滚文件到断点…")) },
                         onClick = { menuOpen = false; onRewind() },
                     )
                     // 任务清单：原来常驻在输入卡上方，用户要求折叠进这个菜单。
@@ -1387,12 +1391,12 @@ private fun TopBar(
                     )
                     // 统一文件管理器：工作区/默认空间/手机存储/暂存缓存一站浏览与收发
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("文件管理") },
+                        text = { Text(tr("文件管理")) },
                         onClick = { menuOpen = false; onOpenFiles() },
                     )
                     // 设置入口在平板手势区易被遮挡时，顶栏菜单作为保底入口
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("设置") },
+                        text = { Text(tr("设置")) },
                         onClick = { menuOpen = false; onOpenSettings() },
                     )
                 }
@@ -1403,25 +1407,25 @@ private fun TopBar(
 
 /** 三点菜单里「任务清单」的标题：带实时进度，不必展开就知道还剩几项。 */
 private fun todoMenuLabel(todos: List<com.hxy.codeforge.model.TodoItem>): String {
-    if (todos.isEmpty()) return "任务清单"
+    if (todos.isEmpty()) return tr("任务清单")
     val done = todos.count { it.status == com.hxy.codeforge.model.TodoStatus.Completed }
-    return "任务清单 $done/${todos.size}"
+    return trf("任务清单 {0}/{1}", done, todos.size)
 }
 
 /** 三点菜单里「后台任务」的标题：只报运行中的数量（已结束的不值得占标题）。 */
 private fun taskMenuLabel(tasks: List<com.hxy.codeforge.model.BackgroundTask>): String {
     val running = tasks.count { it.status == "running" }
-    return if (running > 0) "后台任务（$running 运行中）" else "后台任务"
+    return if (running > 0) trf("后台任务（{0} 运行中）", running) else tr("后台任务")
 }
 
 /** 把整段对话拼成纯文本走系统分享面板。 */
 private fun shareTranscript(context: android.content.Context, state: ChatUiState) {
     val text = buildString {
-        appendLine("CodeForge 对话：${state.title.ifBlank { "未命名" }}")
+        appendLine(trf("CodeForge 对话：{0}", state.title.ifBlank { tr("未命名") }))
         appendLine()
         state.messages.forEach { m ->
             when (m.role) {
-                com.hxy.codeforge.model.MsgRole.User -> appendLine("我：${m.text}")
+                com.hxy.codeforge.model.MsgRole.User -> appendLine(trf("我：{0}", m.text))
                 com.hxy.codeforge.model.MsgRole.Assistant -> appendLine("CodeForge：${m.text}")
                 com.hxy.codeforge.model.MsgRole.Notice -> Unit
             }
@@ -1431,7 +1435,7 @@ private fun shareTranscript(context: android.content.Context, state: ChatUiState
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, text)
     }
-    runCatching { context.startActivity(android.content.Intent.createChooser(send, "分享对话")) }
+    runCatching { context.startActivity(android.content.Intent.createChooser(send, tr("分享对话"))) }
 }
 
 /** 三横线菜单图标：不等长（上短、中满、下中），极简线性菜单符号。 */
@@ -1510,7 +1514,7 @@ private fun BannerBar(
                         .noRippleClickable(onClick = onRetry)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
-                    Text(text = "重试", style = MaterialTheme.typography.labelSmall, color = fg)
+                    Text(text = tr("重试"), style = MaterialTheme.typography.labelSmall, color = fg)
                 }
             }
             if (b.openFileTransfer && onOpenFileTransfer != null) {
@@ -1521,7 +1525,7 @@ private fun BannerBar(
                         .noRippleClickable(onClick = onOpenFileTransfer)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
-                    Text(text = "前往设置", style = MaterialTheme.typography.labelSmall, color = fg)
+                    Text(text = tr("前往设置"), style = MaterialTheme.typography.labelSmall, color = fg)
                 }
             }
             Box(
@@ -1569,20 +1573,20 @@ private fun PhoneTaskControlStrip(task: PhoneTaskState) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${task.status.label} · 第 ${task.stepCount} 步",
+                    text = trf("{0} · 第 {1} 步", tr(task.status.label), task.stepCount),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                 )
                 Text(
-                    text = task.currentAction.ifBlank { task.currentTask }.ifBlank { "正在操控手机" },
+                    text = task.currentAction.ifBlank { task.currentTask }.ifBlank { tr("正在操控手机") },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subHint = when {
-                    task.thinkingPreview.isNotBlank() -> "思考：${task.thinkingPreview}"
-                    task.stepCount == 0 -> "下拉通知栏点「停止操控」可随时终止"
+                    task.thinkingPreview.isNotBlank() -> trf("思考：{0}", task.thinkingPreview)
+                    task.stepCount == 0 -> tr("下拉通知栏点「停止操控」可随时终止")
                     else -> ""
                 }
                 if (subHint.isNotBlank()) {
@@ -1603,13 +1607,13 @@ private fun PhoneTaskControlStrip(task: PhoneTaskState) {
                         if (task.status == PhoneTaskStatus.PAUSED) {
                             PhoneTaskController.resume()
                         } else {
-                            PhoneTaskController.pause("已在主界面暂停")
+                            PhoneTaskController.pause(tr("已在主界面暂停"))
                         }
                     }
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
-                    text = if (task.status == PhoneTaskStatus.PAUSED) "继续" else "暂停",
+                    text = if (task.status == PhoneTaskStatus.PAUSED) tr("继续") else tr("暂停"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -1618,11 +1622,11 @@ private fun PhoneTaskControlStrip(task: PhoneTaskState) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.errorContainer)
-                    .noRippleClickable { PhoneTaskController.stop("已在主界面立即停止") }
+                    .noRippleClickable { PhoneTaskController.stop(tr("已在主界面立即停止")) }
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
-                    text = "停止",
+                    text = tr("停止"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -1641,7 +1645,7 @@ private fun PhoneConfirmationDialog(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
         title = {
             Text(
-                text = "手机操控确认 · ${request.rule.label}",
+                text = trf("手机操控确认 · {0}", tr(request.rule.label)),
                 style = MaterialTheme.typography.titleMedium,
             )
         },
@@ -1661,7 +1665,7 @@ private fun PhoneConfirmationDialog(
                 }
                 if (request.targetApp.isNotBlank()) {
                     Text(
-                        text = "目标应用：${request.targetApp}",
+                        text = trf("目标应用：{0}", request.targetApp),
                         style = MaterialTheme.typography.labelSmall,
                         color = Clay,
                     )
@@ -1670,12 +1674,12 @@ private fun PhoneConfirmationDialog(
         },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = { onDecide(true) }) {
-                Text("允许执行", color = Clay)
+                Text(tr("允许执行"), color = Clay)
             }
         },
         dismissButton = {
             androidx.compose.material3.TextButton(onClick = { onDecide(false) }) {
-                Text("拒绝", color = MaterialTheme.colorScheme.error)
+                Text(tr("拒绝"), color = MaterialTheme.colorScheme.error)
             }
         },
     )

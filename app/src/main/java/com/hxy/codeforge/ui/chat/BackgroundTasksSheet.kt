@@ -47,6 +47,8 @@ import com.hxy.codeforge.ui.common.SyncDialogStatusBar
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.delay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 后台脚本任务面板（右上角三点菜单 → 后台任务）。
@@ -103,7 +105,7 @@ fun BackgroundTasksSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (running > 0) "后台任务 · $running 运行中" else "后台任务",
+                    text = if (running > 0) trf("后台任务 · {0} 运行中", running) else tr("后台任务"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -135,7 +137,7 @@ fun BackgroundTasksSheet(
             }
 
             Text(
-                text = "AI 也可以用 run_background 工具启动脚本；这里只负责查看输出与取消。",
+                text = tr("AI 也可以用 run_background 工具启动脚本；这里只负责查看输出与取消。"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
@@ -151,7 +153,7 @@ fun BackgroundTasksSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "还没有后台任务。\n可以让 AI 启动开发服务器 / 监听脚本，或在上面手动启动。",
+                        text = tr("还没有后台任务。\n可以让 AI 启动开发服务器 / 监听脚本，或在上面手动启动。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -184,8 +186,8 @@ private fun NewTaskRow(onStart: (String, String) -> Unit) {
         OutlinedTextField(
             value = command,
             onValueChange = { command = it },
-            label = { Text("脚本 / 命令") },
-            placeholder = { Text("例如：python3 -m http.server 8000") },
+            label = { Text(tr("脚本 / 命令")) },
+            placeholder = { Text(tr("例如：python3 -m http.server 8000")) },
             minLines = 1,
             maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
@@ -198,7 +200,7 @@ private fun NewTaskRow(onStart: (String, String) -> Unit) {
             OutlinedTextField(
                 value = label,
                 onValueChange = { label = it },
-                label = { Text("任务名（可选）") },
+                label = { Text(tr("任务名（可选）")) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
@@ -216,7 +218,7 @@ private fun NewTaskRow(onStart: (String, String) -> Unit) {
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = "启动",
+                    text = tr("启动"),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (canStart) {
                         MaterialTheme.colorScheme.onPrimary
@@ -240,10 +242,10 @@ private fun TaskCard(task: BackgroundTask, now: Long, onKill: () -> Unit) {
         else -> MaterialTheme.colorScheme.error
     }
     val statusText = when {
-        isRunning -> "运行中 · ${elapsedLabel(task.startedAt, now)}"
-        task.status == "killed" -> "已取消"
-        task.exitCode == 0 -> "已退出 · 完成"
-        else -> "已退出 · 退出码 ${task.exitCode}"
+        isRunning -> trf("运行中 · {0}", elapsedLabel(task.startedAt, now))
+        task.status == "killed" -> tr("已取消")
+        task.exitCode == 0 -> tr("已退出 · 完成")
+        else -> trf("已退出 · 退出码 {0}", task.exitCode)
     }
 
     Column(
@@ -296,7 +298,7 @@ private fun TaskCard(task: BackgroundTask, now: Long, onKill: () -> Unit) {
                 .verticalScroll(rememberScrollState()),
         ) {
             Text(
-                text = tail.ifBlank { "（暂无输出）" },
+                text = tail.ifBlank { tr("（暂无输出）") },
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 15.sp,
@@ -310,7 +312,7 @@ private fun TaskCard(task: BackgroundTask, now: Long, onKill: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = task.cwd.substringAfterLast('/').ifBlank { "工作区" },
+                text = task.cwd.substringAfterLast('/').ifBlank { tr("工作区") },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -326,7 +328,7 @@ private fun TaskCard(task: BackgroundTask, now: Long, onKill: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
                     Text(
-                        text = "取消任务",
+                        text = tr("取消任务"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

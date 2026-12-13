@@ -1,12 +1,14 @@
 package com.hxy.codeforge
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.service.notification.NotificationListenerService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -51,7 +53,19 @@ class MainActivity : ComponentActivity() {
         }
 
         // CoreService 内部幂等，每次进入前台都确保服务已拉起
-        startForegroundService(Intent(this, CoreService::class.java))
+        if (!CoreService.isAppExiting()) {
+            startForegroundService(Intent(this, CoreService::class.java))
+        }
+        // 若此前退出主动 requestUnbind 过通知监听，则下次冷启时自动恢复系统绑定（免重复进设置授权）
+        if (com.hxy.codeforge.phone.PhoneNotificationService.isEnabledInSettings(this) &&
+            com.hxy.codeforge.phone.PhoneNotificationService.active == null
+        ) {
+            runCatching {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, com.hxy.codeforge.phone.PhoneNotificationService::class.java),
+                )
+            }
+        }
         handleIntent(intent)
 
         setContent {
@@ -82,7 +96,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        startForegroundService(Intent(this, CoreService::class.java))
+        if (!CoreService.isAppExiting()) {
+            startForegroundService(Intent(this, CoreService::class.java))
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

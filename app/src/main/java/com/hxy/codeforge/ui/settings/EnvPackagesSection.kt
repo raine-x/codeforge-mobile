@@ -28,6 +28,8 @@ import com.hxy.codeforge.ui.chat.ArcSpinner
 import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,12 +66,12 @@ fun EnvPackagesSection() {
     }
 
     Text(
-        text = "环境软件包",
+        text = tr("环境软件包"),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
     )
     Text(
-        text = "装进 Linux 兼容环境（Alpine 仓库），装完内核即可直接运行对应语言。需要网络。",
+        text = tr("装进 Linux 兼容环境（Alpine 仓库），装完内核即可直接运行对应语言。需要网络。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
@@ -111,9 +113,9 @@ fun EnvPackagesSection() {
                             installed.value = installed.value + (pkg.label to usable)
                             log = (
                                 log + when {
-                                    code == 0 -> "✓ 完成"
-                                    usable -> "✓ 已装（apk 数据库状态未更新，不影响使用）"
-                                    else -> "✗ 失败（$code）"
+                                    code == 0 -> tr("✓ 完成")
+                                    usable -> tr("✓ 已装（apk 数据库状态未更新，不影响使用）")
+                                    else -> trf("✗ 失败（{0}）", code)
                                 } + "\n"
                                 ).takeLast(1600)
                         }
@@ -132,7 +134,7 @@ fun EnvPackagesSection() {
                     )
                 }
                 Text(
-                    text = pkg.label,
+                    text = tr(pkg.label),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (done) Clay else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

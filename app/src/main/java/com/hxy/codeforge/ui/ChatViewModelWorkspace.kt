@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 把一个从网页里挑中的元素加进当前对话。
@@ -83,7 +85,7 @@ internal fun ChatViewModel.buildWireText(userText: String, elements: List<Picked
  */
 fun ChatViewModel.loadTree(path: String = "") {
     val a = api ?: run {
-        _state.update { it.copy(treeError = "内核未连接，无法读取文件树") }
+        _state.update { it.copy(treeError = tr("内核未连接，无法读取文件树")) }
         return
     }
     viewModelScope.launch {
@@ -195,7 +197,7 @@ fun ChatViewModel.requestEdit(message: ChatMessage) {
     val state = _state.value
     val anchor = resolveEditBack(state.messages, state.editableAnchors, message)
     if (anchor == null) {
-        toast("未定位到可回溯的用户消息", isError = true)
+        toast(tr("未定位到可回溯的用户消息"), isError = true)
         return
     }
     _state.update {
@@ -233,7 +235,7 @@ fun ChatViewModel.onExternalContent(text: CharSequence?, uris: List<Uri>) {
         val skipped = uris.size - staged.size
         if (skipped > 0) {
             _state.update { s ->
-                s.copy(banner = Banner("已跳过 $skipped 个无法读取的附件", isError = true))
+                s.copy(banner = Banner(trf("已跳过 {0} 个无法读取的附件", skipped), isError = true))
             }
         }
         _state.update {
@@ -258,7 +260,7 @@ fun ChatViewModel.quoteFileToInput(displayPath: String) {
 /** 从文件管理器把文件装入输入卡附件槽；已在当前工作区内则直接带相对路径，避免大图/大视频二次复制。 */
 fun ChatViewModel.attachFileToInput(file: java.io.File, activeWorkspaceRoot: String) {
     if (!file.isFile) {
-        toast("文件不存在：${file.name}", isError = true)
+        toast(trf("文件不存在：{0}", file.name), isError = true)
         return
     }
     viewModelScope.launch {
@@ -274,7 +276,7 @@ fun ChatViewModel.attachFileToInput(file: java.io.File, activeWorkspaceRoot: Str
             }
         }
         if (target == null) {
-            toast("读取文件失败：${file.name}", isError = true)
+            toast(trf("读取文件失败：{0}", file.name), isError = true)
             return@launch
         }
         _state.update {
@@ -371,7 +373,7 @@ fun ChatViewModel.updateMemory(id: String, content: String) {
         when (val r = a.updateMemory(id, text)) {
             is KernelApi.ApiResult.Ok -> {
                 loadKernelExtras()
-                toast("记忆已保存")
+                toast(tr("记忆已保存"))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -389,7 +391,7 @@ fun ChatViewModel.updateMemory(id: String, content: String) {
 fun ChatViewModel.compressContext(onResult: ((ok: Boolean, message: String) -> Unit)? = null) {
     val a = api ?: run {
         bannerNoKernel()
-        onResult?.invoke(false, "内核未连接")
+        onResult?.invoke(false, tr("内核未连接"))
         return
     }
     viewModelScope.launch {
@@ -401,7 +403,7 @@ fun ChatViewModel.compressContext(onResult: ((ok: Boolean, message: String) -> U
         }
         val sid = _state.value.currentSessionId
         if (sid.isBlank() && _state.value.messages.isEmpty()) {
-            val msg = "当前没有活动会话可压缩"
+            val msg = tr("当前没有活动会话可压缩")
             toast(msg, isError = true)
             onResult?.invoke(false, msg)
             return@launch
@@ -430,7 +432,7 @@ fun ChatViewModel.compressContext(onResult: ((ok: Boolean, message: String) -> U
             }
             is KernelApi.ApiResult.Err -> {
                 compressStartShown = false
-                appendNotice("压缩失败：${r.message}", NoticeKind.Warn)
+                appendNotice(trf("压缩失败：{0}", r.message), NoticeKind.Warn)
                 onResult?.invoke(false, r.message)
             }
         }

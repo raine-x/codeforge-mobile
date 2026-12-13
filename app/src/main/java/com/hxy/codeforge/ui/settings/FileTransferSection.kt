@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import com.hxy.codeforge.core.EnvKit
 import com.hxy.codeforge.ui.ChatViewModel
 import com.hxy.codeforge.ui.common.noRippleClickable
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,14 +62,14 @@ fun FileTransferSection(
             if (target == TransferTarget.DEFAULT) importDefaultResult = msg else importCurrentResult = msg
         }
         busy = true
-        setResult("导入中…")
+        setResult(tr("导入中…"))
         scope.launch(Dispatchers.IO) {
             val baseDir = when (target) {
                 TransferTarget.DEFAULT -> null
                 TransferTarget.CURRENT -> {
                     val p = vm.state.value.currentWorkspace.trim()
                     if (p.isBlank()) {
-                        setResult("当前没有工作区，请先选择项目再导入")
+                        setResult(tr("当前没有工作区，请先选择项目再导入"))
                         busy = false
                         return@launch
                     }
@@ -77,9 +79,9 @@ fun FileTransferSection(
             val file = EnvKit.importFileFromUri(context, uri, baseDir = baseDir)
             setResult(
                 if (file != null) {
-                    "已导入：${file.absolutePath}"
+                    trf("已导入：{0}", file.absolutePath)
                 } else {
-                    "导入失败：所选文件不可读（云端文件或权限受限时会这样），换本地文件再试"
+                    tr("导入失败：所选文件不可读（云端文件或权限受限时会这样），换本地文件再试")
                 }
             )
             busy = false
@@ -88,20 +90,20 @@ fun FileTransferSection(
 
     fun exportInbox() {
         busy = true
-        exportResult = "导出中…"
+        exportResult = tr("导出中…")
         scope.launch(Dispatchers.IO) {
             val inbox = EnvKit.inboxSpace(context)
             if (!inbox.walkTopDown().any { it.isFile }) {
-                exportResult = "工作区还是空的，没有可导出的文件"
+                exportResult = tr("工作区还是空的，没有可导出的文件")
                 busy = false
                 return@launch
             }
             val zipName = "codeforge-inbox-${transferStamp()}.zip"
             val out = EnvKit.exportDirectoryAsZip(context, inbox, zipName)
             exportResult = if (out != null) {
-                "已导出：${out.absolutePath}"
+                trf("已导出：{0}", out.absolutePath)
             } else {
-                "导出失败：写不进 Download/CodeForge（存储不可用或没有可写目录）"
+                tr("导出失败：写不进 Download/CodeForge（存储不可用或没有可写目录）")
             }
             busy = false
         }
@@ -110,11 +112,11 @@ fun FileTransferSection(
     fun exportCurrentProject() {
         val dir = state.currentWorkspace.trim()
         if (dir.isBlank()) {
-            exportResult = "请先选择一个项目（当前没有工作区）"
+            exportResult = tr("请先选择一个项目（当前没有工作区）")
             return
         }
         busy = true
-        exportResult = "导出中…"
+        exportResult = tr("导出中…")
         scope.launch(Dispatchers.IO) {
             val target = java.io.File(dir)
             val tail = dir.trimEnd('/').substringAfterLast('/').ifBlank { "workspace" }
@@ -124,9 +126,9 @@ fun FileTransferSection(
                 "$tail-${transferStamp()}.zip",
             )
             exportResult = if (out != null) {
-                "已导出：${out.absolutePath}"
+                trf("已导出：{0}", out.absolutePath)
             } else {
-                "导出失败：目录不存在、是空目录，或 Download/CodeForge 不可写"
+                tr("导出失败：目录不存在、是空目录，或 Download/CodeForge 不可写")
             }
             busy = false
         }
@@ -134,8 +136,7 @@ fun FileTransferSection(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "/sdcard 与 Download 已由兼容环境绑定，内核命令可直接读写；" +
-                "导出会把文件复制到 Download/CodeForge/，不需要额外权限（targetSdk 28 legacy 存储）。",
+            text = tr("/sdcard 与 Download 已由兼容环境绑定，内核命令可直接读写；导出会把文件复制到 Download/CodeForge/，不需要额外权限（targetSdk 28 legacy 存储）。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -146,22 +147,22 @@ fun FileTransferSection(
         )
 
         // 浏览与导出单文件/任意目录（复用统一文件管理器）
-        TransferTitle("浏览与导出文件（统一文件管理器）")
+        TransferTitle(tr("浏览与导出文件（统一文件管理器）"))
         Text(
-            text = "按真实目录层级浏览全部文件（支持搜索、预览、单文件导出与目录打包导出），不受文件数量限制。",
+            text = tr("按真实目录层级浏览全部文件（支持搜索、预览、单文件导出与目录打包导出），不受文件数量限制。"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
         if (onOpenFileManager != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TransferPill("当前项目文件", enabled = !busy) {
+                TransferPill(tr("当前项目文件"), enabled = !busy) {
                     onOpenFileManager("CURRENT")
                 }
-                TransferPill("默认工作区文件", enabled = !busy) {
+                TransferPill(tr("默认工作区文件"), enabled = !busy) {
                     onOpenFileManager("INBOX")
                 }
-                TransferPill("全部工作区", enabled = !busy) {
+                TransferPill(tr("全部工作区"), enabled = !busy) {
                     onOpenFileManager("WORKSPACES")
                 }
             }
@@ -173,15 +174,14 @@ fun FileTransferSection(
         )
 
         // 导入到默认工作区
-        TransferTitle("导入文件到默认工作区")
+        TransferTitle(tr("导入文件到默认工作区"))
         Text(
-            text = "从系统选择器挑一个文件，复制进默认工作区（未选项目时内核会话的落点），" +
-                "对话里可以直接引用。",
+            text = tr("从系统选择器挑一个文件，复制进默认工作区（未选项目时内核会话的落点），对话里可以直接引用。"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        TransferPill(if (busy) "处理中…" else "选择文件", enabled = !busy) {
+        TransferPill(if (busy) tr("处理中…") else tr("选择文件"), enabled = !busy) {
             pendingImport = TransferTarget.DEFAULT
             importer.launch("*/*")
         }
@@ -193,19 +193,19 @@ fun FileTransferSection(
         )
 
         // 导入到当前工作区
-        TransferTitle("导入文件到当前工作区")
+        TransferTitle(tr("导入文件到当前工作区"))
         Text(
             text = if (state.currentWorkspace.isBlank()) {
-                "当前没有工作区。先到侧栏选一个项目，或新建项目时选目录。"
+                tr("当前没有工作区。先到侧栏选一个项目，或新建项目时选目录。")
             } else {
-                "挑一个文件复制进当前项目的 imports/：${state.currentWorkspace}"
+                trf("挑一个文件复制进当前项目的 imports/：{0}", state.currentWorkspace)
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
         TransferPill(
-            if (busy) "处理中…" else "选择文件",
+            if (busy) tr("处理中…") else tr("选择文件"),
             enabled = !busy && state.currentWorkspace.isNotBlank(),
         ) {
             pendingImport = TransferTarget.CURRENT
@@ -219,16 +219,16 @@ fun FileTransferSection(
         )
 
         // 整目录一键打包导出
-        TransferTitle("一键打包导出工作区")
+        TransferTitle(tr("一键打包导出工作区"))
         Text(
-            text = "把默认工作区或当前项目整体打包成 zip 复制到 Download/CodeForge/。",
+            text = tr("把默认工作区或当前项目整体打包成 zip 复制到 Download/CodeForge/。"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TransferPill(if (busy) "处理中…" else "导出默认工作区", enabled = !busy) { exportInbox() }
-            TransferPill(if (busy) "处理中…" else "导出当前项目", enabled = !busy) { exportCurrentProject() }
+            TransferPill(if (busy) tr("处理中…") else tr("导出默认工作区"), enabled = !busy) { exportInbox() }
+            TransferPill(if (busy) tr("处理中…") else tr("导出当前项目"), enabled = !busy) { exportCurrentProject() }
         }
         TransferResult(exportResult)
     }

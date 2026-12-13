@@ -70,6 +70,8 @@ import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 单条对话消息的排版形态：
@@ -186,10 +188,10 @@ private fun CompressNoticeBar(message: ChatMessage, modifier: Modifier = Modifie
     val raw = message.text.replace(Regex("^-+|-+$"), "").trim()
     val isStarting = raw.contains("正在压缩")
     val (title, detail) = if (isStarting) {
-        "正在压缩上下文…" to ""
+        tr("正在压缩上下文…") to ""
     } else {
         val cleaned = raw.replace(Regex("^.*上下文已压缩[\\s·]*"), "").trim()
-        "上下文已压缩" to cleaned
+        tr("上下文已压缩") to cleaned
     }
 
     Row(
@@ -412,7 +414,7 @@ private fun AssistantBlock(
 
         if (showDisclaimer) {
             Text(
-                text = "CodeForge 是 AI，生成内容可能出错。",
+                text = tr("CodeForge 是 AI，生成内容可能出错。"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 modifier = Modifier.padding(top = 2.dp),
@@ -444,9 +446,9 @@ private fun ColumnScope.SegmentedContent(
         val hasThinking = prefix.any { it is MessageSegment.Thinking }
         val hasTool = prefix.any { it is MessageSegment.Tool }
         val label = when {
-            hasThinking && hasTool -> "思考与执行 · ${prefix.size} 项"
-            hasTool -> "执行过程 · ${prefix.size} 项"
-            else -> "思考过程 · ${prefix.size} 项"
+            hasThinking && hasTool -> trf("思考与执行 · {0} 项", prefix.size)
+            hasTool -> trf("执行过程 · {0} 项", prefix.size)
+            else -> trf("思考过程 · {0} 项", prefix.size)
         }
         val running = prefix.count { it is MessageSegment.Tool && it.call.state == ToolState.Running }
         ProcessGroup(
@@ -553,9 +555,9 @@ private fun ColumnScope.LegacyContent(
 
     if (wrap) {
         val label = when {
-            hasThinking && hasTools -> "思考与执行 · $prefixCount 项"
-            hasTools -> "执行过程 · $prefixCount 项"
-            else -> "思考过程 · $prefixCount 项"
+            hasThinking && hasTools -> trf("思考与执行 · {0} 项", prefixCount)
+            hasTools -> trf("执行过程 · {0} 项", prefixCount)
+            else -> trf("思考过程 · {0} 项", prefixCount)
         }
         ProcessGroup(
             message = message,
@@ -718,7 +720,7 @@ private fun ThinkingBlock(
                 Sparkle(size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
-                text = if (live) "正在思考…" else "思考过程",
+                text = if (live) tr("正在思考…") else tr("思考过程"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp),
@@ -876,9 +878,9 @@ fun ProcessGroupRowContent(
         }
     }
     val label = when {
-        hasThinking && hasTool -> "思考与执行 · $count 项"
-        hasTool -> "执行过程 · $count 项"
-        else -> "思考过程 · $count 项"
+        hasThinking && hasTool -> trf("思考与执行 · {0} 项", count)
+        hasTool -> trf("执行过程 · {0} 项", count)
+        else -> trf("思考过程 · {0} 项", count)
     }
     ProcessGroup(
         message = messages.first(),
@@ -984,7 +986,7 @@ private fun ActionsRow(message: ChatMessage, onRetry: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        ActionIcon(glyph = if (copied) Glyph.Check else Glyph.Copy, tint = if (copied) Clay else tint, label = "复制") {
+        ActionIcon(glyph = if (copied) Glyph.Check else Glyph.Copy, tint = if (copied) Clay else tint, label = tr("复制")) {
             // 新剪贴板 API 是 suspend 的，丢进协程；旧 API 已标废弃
             scope.launch {
                 val data = android.content.ClipData.newPlainText("text", message.text)
@@ -992,16 +994,16 @@ private fun ActionsRow(message: ChatMessage, onRetry: () -> Unit) {
             }
             copied = true
         }
-        ActionIcon(glyph = Glyph.Share, tint = tint, label = "分享") {
+        ActionIcon(glyph = Glyph.Share, tint = tint, label = tr("分享")) {
             val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(android.content.Intent.EXTRA_TEXT, message.text)
             }
-            runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "分享回复")) }
+            runCatching { ctx.startActivity(android.content.Intent.createChooser(send, tr("分享回复"))) }
         }
-        ActionIcon(glyph = Glyph.Speaker, tint = if (speaking) Clay else tint, label = "朗读") {
+        ActionIcon(glyph = Glyph.Speaker, tint = if (speaking) Clay else tint, label = tr("朗读")) {
             if (tts == null || !ttsReady) {
-                ttsNotice = "此设备没有可用的语音合成（TTS）引擎"
+                ttsNotice = tr("此设备没有可用的语音合成（TTS）引擎")
                 return@ActionIcon
             }
             val engine = tts
@@ -1030,9 +1032,9 @@ private fun ActionsRow(message: ChatMessage, onRetry: () -> Unit) {
                 }
             }
         }
-        ActionIcon(thumbsUp = true, active = liked, label = "赞") { liked = !liked; if (liked) disliked = false }
-        ActionIcon(thumbsUp = false, active = disliked, label = "踩") { disliked = !disliked; if (disliked) liked = false }
-        ActionIcon(glyph = Glyph.Retry, tint = tint, label = "重试", onClick = onRetry)
+        ActionIcon(thumbsUp = true, active = liked, label = tr("赞")) { liked = !liked; if (liked) disliked = false }
+        ActionIcon(thumbsUp = false, active = disliked, label = tr("踩")) { disliked = !disliked; if (disliked) liked = false }
+        ActionIcon(glyph = Glyph.Retry, tint = tint, label = tr("重试"), onClick = onRetry)
     }
     if (ttsNotice != null) {
         Text(

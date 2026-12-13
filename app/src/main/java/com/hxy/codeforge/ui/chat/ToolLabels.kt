@@ -1,5 +1,8 @@
 package com.hxy.codeforge.ui.chat
 
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
+
 /**
  * 生成工具卡片展示文案（中文动作短语 + 目标摘要，不直接向用户暴露原始工具 ID）。
  * 采用最小正则解析参数 JSON，保持纯 JVM 可测而不依赖 `org.json` stub。
@@ -27,24 +30,24 @@ fun toolLabel(name: String?, input: String?): String {
     val shown = if (arg.length > 80) arg.take(80) + "…" else arg
 
     return when (local) {
-        "read_file" -> if (named.isNotEmpty()) "读取了文件 $named" else "读取了文件"
-        "list_dir" -> "查看项目"
-        "search_files" -> "搜索项目"
-        "write_file" -> if (named.isNotEmpty()) "创建 $named" else "创建了文件"
-        "edit_file" -> if (named.isNotEmpty()) "编辑 $named" else "编辑了文件"
-        "delete_file" -> if (named.isNotEmpty()) "删除了文件 $named" else "删除了文件"
-        "run_command", "run" -> if (shown.isNotEmpty()) "运行 $shown" else "运行了命令"
-        "read" -> if (named.isNotEmpty()) "读取了文件 $named" else "读取了文件"
-        "write" -> if (named.isNotEmpty()) "创建 $named" else "创建了文件"
-        "save_memory" -> "保存了记忆"
-        "todo_write" -> "更新了任务清单"
+        "read_file" -> if (named.isNotEmpty()) trf("读取了文件 {0}", named) else tr("读取了文件")
+        "list_dir" -> tr("查看项目")
+        "search_files" -> tr("搜索项目")
+        "write_file" -> if (named.isNotEmpty()) trf("创建 {0}", named) else tr("创建了文件")
+        "edit_file" -> if (named.isNotEmpty()) trf("编辑 {0}", named) else tr("编辑了文件")
+        "delete_file" -> if (named.isNotEmpty()) trf("删除了文件 {0}", named) else tr("删除了文件")
+        "run_command", "run" -> if (shown.isNotEmpty()) trf("运行 {0}", shown) else tr("运行了命令")
+        "read" -> if (named.isNotEmpty()) trf("读取了文件 {0}", named) else tr("读取了文件")
+        "write" -> if (named.isNotEmpty()) trf("创建 {0}", named) else tr("创建了文件")
+        "save_memory" -> tr("保存了记忆")
+        "todo_write" -> tr("更新了任务清单")
 
         "web_fetch" -> {
             // 内置用 {url}；远程 MCP（Parallel）用 {urls:[…]}，两者都取首个地址
             val u = jsonString(body, "url").orEmpty()
                 .ifEmpty { firstArrayString(body, "urls").orEmpty() }
             val sliced = if (u.length > 80) u.take(80) + "…" else u
-            if (sliced.isNotEmpty()) "读取了网页 $sliced" else "读取了网页"
+            if (sliced.isNotEmpty()) trf("读取了网页 {0}", sliced) else tr("读取了网页")
         }
 
         "web_search" -> {
@@ -53,177 +56,186 @@ fun toolLabel(name: String?, input: String?): String {
                 .ifEmpty { jsonString(body, "objective").orEmpty() }
                 .ifEmpty { firstArrayString(body, "search_queries").orEmpty() }
             val sliced = if (q.length > 60) q.take(60) + "…" else q
-            if (sliced.isNotEmpty()) "搜索了 $sliced" else "搜索了网页"
+            if (sliced.isNotEmpty()) trf("搜索了 {0}", sliced) else tr("搜索了网页")
         }
 
         "create_skill" -> {
             val sk = jsonString(body, "name").orEmpty()
-            "使用插件 Skill Creator" + if (sk.isNotEmpty()) "：创建技能 $sk" else ""
+            if (sk.isNotEmpty()) {
+                trf("使用插件 Skill Creator：创建技能 {0}", sk)
+            } else {
+                tr("使用插件 Skill Creator")
+            }
         }
 
         "delegate_subagents" -> {
             val n = countArrayItems(body, "tasks")
-            "使用插件 Multi-Agent：并行委派 " + if (n > 0) "$n 个子智能体" else "子智能体"
+            if (n > 0) {
+                trf("使用插件 Multi-Agent：并行委派 {0} 个子智能体", n)
+            } else {
+                tr("使用插件 Multi-Agent：并行委派 子智能体")
+            }
         }
 
         "goal_verify" -> {
             // 目标模式的价值在于「判定是可见的」，只写「验证了目标」等于把证据藏起来
             val verdict = jsonString(body, "verdict").orEmpty().uppercase()
             val label = when (verdict) {
-                "PASS" -> "目标已验证通过"
-                "FAIL" -> "目标未达成"
-                "BLOCKED" -> "无法观察，未判定"
-                "SKIP" -> "无可观察面"
-                else -> "验证了目标"
+                "PASS" -> tr("目标已验证通过")
+                "FAIL" -> tr("目标未达成")
+                "BLOCKED" -> tr("无法观察，未判定")
+                "SKIP" -> tr("无可观察面")
+                else -> tr("验证了目标")
             }
             val round = jsonNumber(body, "round")
             val rd = if (round > 0) {
                 val max = jsonNumber(body, "max_rounds")
-                "（第 $round/" + (if (max > 0) "$max" else "?") + " 轮）"
+                val maxText = if (max > 0) "$max" else "?"
+                trf("（第 {0}/{1} 轮）", round, maxText)
             } else {
                 ""
             }
-            "使用插件 目标模式：$label$rd"
+            trf("使用插件 目标模式：{0}{1}", label, rd)
         }
 
         // 手机操控（phone.*）全部映射成中文动作描述，不暴露原始工具名
-        "screen_observe" -> "观察手机当前屏幕控件"
+        "screen_observe" -> tr("观察手机当前屏幕控件")
         "screen_wait_change" -> {
             val expect = jsonString(body, "expect_text").orEmpty()
                 .ifEmpty { jsonString(body, "expect_package").orEmpty() }
-            if (expect.isNotEmpty()) "等待界面出现 ${expect.take(24)}" else "等待屏幕变化"
+            if (expect.isNotEmpty()) trf("等待界面出现 {0}", expect.take(24)) else tr("等待屏幕变化")
         }
         "ui_click" -> {
             val act = when (jsonString(body, "action").orEmpty().lowercase()) {
-                "double_click" -> "双击"
-                "long_press" -> "长按"
-                else -> "点击"
+                "double_click" -> tr("双击")
+                "long_press" -> tr("长按")
+                else -> tr("点击")
             }
             val target = jsonString(body, "text").orEmpty()
                 .ifEmpty { jsonString(body, "content_desc").orEmpty() }
                 .ifEmpty { jsonString(body, "ref").orEmpty() }
-            if (target.isNotEmpty()) "$act「${target.take(24)}」" else "${act}屏幕位置"
+            if (target.isNotEmpty()) "$act「${target.take(24)}」" else trf("{0}屏幕位置", act)
         }
         "ui_gesture" -> {
             val act = when (jsonString(body, "action").orEmpty().lowercase()) {
-                "drag" -> "拖拽"
-                "scroll" -> "滚动"
-                else -> "滑动"
+                "drag" -> tr("拖拽")
+                "scroll" -> tr("滚动")
+                else -> tr("滑动")
             }
             val dir = jsonString(body, "direction").orEmpty()
-            if (dir.isNotEmpty()) "向 $dir $act" else "${act}屏幕"
+            if (dir.isNotEmpty()) trf("向 {0} {1}", dir, act) else trf("{0}屏幕", act)
         }
         "ui_input" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "clear" -> "清空输入框"
-            "select_all" -> "全选输入内容"
-            "select_range" -> "选择部分文本"
-            "copy" -> "复制文本"
-            "paste" -> "粘贴文本"
-            "submit" -> "提交输入"
-            "append" -> "追加输入文本"
-            else -> "输入文本"
+            "clear" -> tr("清空输入框")
+            "select_all" -> tr("全选输入内容")
+            "select_range" -> tr("选择部分文本")
+            "copy" -> tr("复制文本")
+            "paste" -> tr("粘贴文本")
+            "submit" -> tr("提交输入")
+            "append" -> tr("追加输入文本")
+            else -> tr("输入文本")
         }
-        "ui_batch" -> "连贯执行同页多步手机操作"
+        "ui_batch" -> tr("连贯执行同页多步手机操作")
         "ui_global_action" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "back" -> "执行系统返回"
-            "home" -> "回到手机桌面"
-            "recents" -> "打开最近任务"
-            "notifications" -> "展开通知栏"
-            "quick_settings" -> "展开快捷设置"
-            "power_dialog" -> "打开电源菜单"
-            "lock_screen" -> "锁定屏幕"
-            else -> "执行系统按键"
+            "back" -> tr("执行系统返回")
+            "home" -> tr("回到手机桌面")
+            "recents" -> tr("打开最近任务")
+            "notifications" -> tr("展开通知栏")
+            "quick_settings" -> tr("展开快捷设置")
+            "power_dialog" -> tr("打开电源菜单")
+            "lock_screen" -> tr("锁定屏幕")
+            else -> tr("执行系统按键")
         }
         "app_manage" -> {
             val app = jsonString(body, "app_name").orEmpty()
                 .ifEmpty { jsonString(body, "package_name").orEmpty() }
             when (jsonString(body, "action").orEmpty().lowercase()) {
-                "list", "find" -> if (app.isNotEmpty()) "查找应用 $app" else "读取已安装应用"
-                "close" -> if (app.isNotEmpty()) "关闭应用 $app" else "关闭当前应用"
-                "switch" -> if (app.isNotEmpty()) "切换到 $app" else "切换应用"
-                else -> if (app.isNotEmpty()) "打开应用 $app" else "打开应用"
+                "list", "find" -> if (app.isNotEmpty()) trf("查找应用 {0}", app) else tr("读取已安装应用")
+                "close" -> if (app.isNotEmpty()) trf("关闭应用 {0}", app) else tr("关闭当前应用")
+                "switch" -> if (app.isNotEmpty()) trf("切换到 {0}", app) else tr("切换应用")
+                else -> if (app.isNotEmpty()) trf("打开应用 {0}", app) else tr("打开应用")
             }
         }
         "system_setting" -> {
             val item = when (jsonString(body, "setting").orEmpty().lowercase()) {
-                "volume" -> "音量"
-                "brightness" -> "屏幕亮度"
-                "rotation" -> "自动旋转"
-                "dnd" -> "勿扰模式"
+                "volume" -> tr("音量")
+                "brightness" -> tr("屏幕亮度")
+                "rotation" -> tr("自动旋转")
+                "dnd" -> tr("勿扰模式")
                 "wifi", "wi-fi" -> "Wi-Fi"
-                "bluetooth" -> "蓝牙"
-                "hotspot" -> "个人热点"
-                "location" -> "定位服务"
-                else -> "系统设置"
+                "bluetooth" -> tr("蓝牙")
+                "hotspot" -> tr("个人热点")
+                "location" -> tr("定位服务")
+                else -> tr("系统设置")
             }
             when (jsonString(body, "action").orEmpty().lowercase()) {
-                "set" -> "调整$item"
-                "open_panel" -> "打开${item}设置面板"
-                else -> "查询$item"
+                "set" -> trf("调整{0}", item)
+                "open_panel" -> trf("打开{0}设置面板", item)
+                else -> trf("查询{0}", item)
             }
         }
-        "screenshot" -> "截取手机屏幕"
-        "screen_analyze" -> "识别屏幕画面"
+        "screenshot" -> tr("截取手机屏幕")
+        "screen_analyze" -> tr("识别屏幕画面")
         "screen_record" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "start" -> "开始手机录屏"
-            "stop" -> "停止并保存录屏"
-            else -> "查询录屏状态"
+            "start" -> tr("开始手机录屏")
+            "stop" -> tr("停止并保存录屏")
+            else -> tr("查询录屏状态")
         }
         "audio_record" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "start" -> "开始麦克风录音"
-            "pause" -> "暂停录音"
-            "resume" -> "继续录音"
-            "stop" -> "停止并保存录音"
-            else -> "查询录音状态"
+            "start" -> tr("开始麦克风录音")
+            "pause" -> tr("暂停录音")
+            "resume" -> tr("继续录音")
+            "stop" -> tr("停止并保存录音")
+            else -> tr("查询录音状态")
         }
         "notifications" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "expand_shade" -> "展开通知栏"
-            "open" -> "打开通知"
-            "clear" -> "清除通知"
-            "click_action" -> "操作通知按钮"
-            else -> "读取可见通知"
+            "expand_shade" -> tr("展开通知栏")
+            "open" -> tr("打开通知")
+            "clear" -> tr("清除通知")
+            "click_action" -> tr("操作通知按钮")
+            else -> tr("读取可见通知")
         }
         "file_media" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "save_to_downloads" -> "导出文件到手机下载目录"
-            "import_to_workspace" -> "导入文件到工作区"
-            "pick" -> "调用系统选择器选文件"
-            "move" -> "移动文件"
-            "rename" -> "重命名文件"
-            "delete" -> "删除文件"
-            "open" -> "打开手机文件"
-            "share" -> "分享手机文件"
-            else -> "查看手机文件"
+            "save_to_downloads" -> tr("导出文件到手机下载目录")
+            "import_to_workspace" -> tr("导入文件到工作区")
+            "pick" -> tr("调用系统选择器选文件")
+            "move" -> tr("移动文件")
+            "rename" -> tr("重命名文件")
+            "delete" -> tr("删除文件")
+            "open" -> tr("打开手机文件")
+            "share" -> tr("分享手机文件")
+            else -> tr("查看手机文件")
         }
         "calendar_reminder" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "list_events" -> "查询日程安排"
-            "create_event" -> "创建日历日程提醒"
-            "set_alarm" -> "设置系统闹钟"
-            "set_timer" -> "设置倒计时"
-            else -> "查看系统闹钟"
+            "list_events" -> tr("查询日程安排")
+            "create_event" -> tr("创建日历日程提醒")
+            "set_alarm" -> tr("设置系统闹钟")
+            "set_timer" -> tr("设置倒计时")
+            else -> tr("查看系统闹钟")
         }
         "communication" -> when (jsonString(body, "action").orEmpty().lowercase()) {
-            "find_contacts" -> "查找联系人"
-            "open_dialer" -> "打开拨号界面"
-            "draft_sms" -> "起草短信"
-            "send_sms" -> "发送短信"
-            "share_text" -> "分享文本内容"
-            "share_file" -> "分享文件"
-            else -> "执行通讯操作"
+            "find_contacts" -> tr("查找联系人")
+            "open_dialer" -> tr("打开拨号界面")
+            "draft_sms" -> tr("起草短信")
+            "send_sms" -> tr("发送短信")
+            "share_text" -> tr("分享文本内容")
+            "share_file" -> tr("分享文件")
+            else -> tr("执行通讯操作")
         }
-        "device_status" -> "查询手机设备状态"
-        "task_control" -> "更新手机操控任务状态"
+        "device_status" -> tr("查询手机设备状态")
+        "task_control" -> tr("更新手机操控任务状态")
         "app_skill" -> when (jsonString(body, "action").orEmpty().lowercase()) {
             "get" -> {
                 val id = jsonString(body, "id").orEmpty()
-                if (id.isNotEmpty()) "读取应用技能「${id.take(24)}」" else "读取应用操作技能"
+                if (id.isNotEmpty()) trf("读取应用技能「{0}」", id.take(24)) else tr("读取应用操作技能")
             }
-            "save" -> "沉淀新的应用操作技能"
-            "match" -> "匹配当前应用操作技能"
-            else -> "检索应用技能库"
+            "save" -> tr("沉淀新的应用操作技能")
+            "match" -> tr("匹配当前应用操作技能")
+            else -> tr("检索应用技能库")
         }
 
         // 兜底也不能吐工具 ID
-        else -> "调用了外部能力"
+        else -> tr("调用了外部能力")
     }
 }
 

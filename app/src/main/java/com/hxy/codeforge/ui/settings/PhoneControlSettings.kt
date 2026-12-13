@@ -80,6 +80,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 设置 → 手机操控完整控制面：
@@ -117,10 +119,10 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         if (uri == null) return@rememberLauncherForActivityResult
         PhoneAppSkillStore.importSkillUri(context, uri)
             .onSuccess { skill ->
-                statusFeedback = "已导入应用技能「${skill.name}」(${skill.id})"
+                statusFeedback = trf("已导入应用技能「{0}」({1})", skill.name, skill.id)
             }
             .onFailure { err ->
-                statusFeedback = "导入技能失败：${err.message}"
+                statusFeedback = trf("导入技能失败：{0}", err.message)
             }
     }
 
@@ -139,7 +141,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         perms = PhoneSystemCapabilities.permissionSnapshot(context)
-        statusFeedback = if (granted) "麦克风权限已授予" else "麦克风权限未授予"
+        statusFeedback = if (granted) tr("麦克风权限已授予") else tr("麦克风权限未授予")
     }
 
     val extraPermsLauncher = rememberLauncherForActivityResult(
@@ -149,9 +151,9 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     }
 
     // 1. 总开关与权限
-    PhoneSectionTitle("总开关与权限")
+    PhoneSectionTitle(tr("总开关与权限"))
     Text(
-        text = "开启后，聊天中发送 @phone 即可由 Agent 自主组合调用手机操控与搜索、文件等现有工具。",
+        text = tr("开启后，聊天中发送 @phone 即可由 Agent 自主组合调用手机操控与搜索、文件等现有工具。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
@@ -164,15 +166,15 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "启用手机操控插件 (@phone)",
+                    text = tr("启用手机操控插件 (@phone)"),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 val statusDesc = when (val st = mcpStatus) {
-                    is PhoneMcpStatus.Running -> "MCP 已接通（${st.toolCount} 个工具 · 127.0.0.1:${st.port}）"
-                    is PhoneMcpStatus.Error -> "连接提示：${st.message}"
-                    PhoneMcpStatus.Stopped -> if (config.masterEnabled) "正在接入内核…" else "未启用"
+                    is PhoneMcpStatus.Running -> trf("MCP 已接通（{0} 个工具 · 127.0.0.1:{1}）", st.toolCount, st.port)
+                    is PhoneMcpStatus.Error -> trf("连接提示：{0}", st.message)
+                    PhoneMcpStatus.Stopped -> if (config.masterEnabled) tr("正在接入内核…") else tr("未启用")
                 }
                 Text(
                     text = statusDesc,
@@ -200,12 +202,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "当前会话处于「只读模式」，外部 MCP 工具将被内核拦截。",
+                    text = tr("当前会话处于「只读模式」，外部 MCP 工具将被内核拦截。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f),
                 )
-                PillButton("切至请求模式", highlighted = true) {
+                PillButton(tr("切至请求模式"), highlighted = true) {
                     vm.setPermissionMode(PermissionMode.Ask)
                 }
             }
@@ -214,39 +216,39 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
 
     Spacer(Modifier.height(8.dp))
     PermissionRow(
-        title = "无障碍服务（读屏与界面操控）",
+        title = tr("无障碍服务（读屏与界面操控）"),
         granted = perms.accessibilityEnabled,
-        grantedText = "已连接",
-        missingText = "未开启",
-        actionText = if (perms.accessibilityEnabled) "设置" else "去开启",
+        grantedText = tr("已连接"),
+        missingText = tr("未开启"),
+        actionText = if (perms.accessibilityEnabled) tr("设置") else tr("去开启"),
     ) {
         runCatching {
             context.startActivity(
                 Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        }.onFailure { statusFeedback = "无法打开系统无障碍设置" }
+        }.onFailure { statusFeedback = tr("无法打开系统无障碍设置") }
     }
 
     PermissionRow(
-        title = "屏幕捕获授权（录屏 / 低版本截图）",
+        title = tr("屏幕捕获授权（录屏 / 低版本截图）"),
         granted = perms.screenCaptureAuthorized,
-        grantedText = "已授权",
-        missingText = "按需授权",
-        actionText = if (perms.screenCaptureAuthorized) "已就绪" else "立即授权",
+        grantedText = tr("已授权"),
+        missingText = tr("按需授权"),
+        actionText = if (perms.screenCaptureAuthorized) tr("已就绪") else tr("立即授权"),
     ) {
         scope.launch {
             val ok = PhoneMediaController.requestScreenCaptureAuthorization(context)
             perms = PhoneSystemCapabilities.permissionSnapshot(context)
-            statusFeedback = if (ok) "屏幕捕获已授权" else "屏幕捕获授权已取消"
+            statusFeedback = if (ok) tr("屏幕捕获已授权") else tr("屏幕捕获授权已取消")
         }
     }
 
     PermissionRow(
-        title = "麦克风权限（录音）",
+        title = tr("麦克风权限（录音）"),
         granted = perms.microphoneGranted,
-        grantedText = "已授予",
-        missingText = "未授予",
-        actionText = if (perms.microphoneGranted) "已就绪" else "立即授权",
+        grantedText = tr("已授予"),
+        missingText = tr("未授予"),
+        actionText = if (perms.microphoneGranted) tr("已就绪") else tr("立即授权"),
     ) {
         micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
@@ -261,7 +263,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = if (showMorePerms) "收起更多系统权限 ▲" else "展开更多系统权限（通知/系统设置/勿扰/日历/通讯） ▼",
+            text = if (showMorePerms) tr("收起更多系统权限 ▲") else tr("展开更多系统权限（通知/系统设置/勿扰/日历/通讯） ▼"),
             style = MaterialTheme.typography.labelMedium,
             color = Clay,
             modifier = Modifier.weight(1f),
@@ -276,7 +278,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     context.startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
-                }.onFailure { statusFeedback = "无法打开通知使用权设置" }
+                }.onFailure { statusFeedback = tr("无法打开通知使用权设置") }
             },
             onOpenWriteSettings = {
                 runCatching {
@@ -286,14 +288,14 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                             Uri.parse("package:${context.packageName}"),
                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
-                }.onFailure { statusFeedback = "无法打开修改系统设置页" }
+                }.onFailure { statusFeedback = tr("无法打开修改系统设置页") }
             },
             onOpenDnd = {
                 runCatching {
                     context.startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
-                }.onFailure { statusFeedback = "无法打开勿扰权限页" }
+                }.onFailure { statusFeedback = tr("无法打开勿扰权限页") }
             },
             onRequestRuntimeBatch = {
                 extraPermsLauncher.launch(
@@ -311,7 +313,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 2. 执行状态
-    PhoneSectionTitle("执行状态")
+    PhoneSectionTitle(tr("执行状态"))
     CardSurface {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -320,14 +322,14 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "状态：${taskState.status.label} · 已执行 ${taskState.stepCount} 步",
+                    text = trf("状态：{0} · 已执行 {1} 步", tr(taskState.status.label), taskState.stepCount),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = if (taskState.status == PhoneTaskStatus.RUNNING) Clay else MaterialTheme.colorScheme.onSurface,
                 )
                 if (taskState.currentTask.isNotBlank()) {
                     Text(
-                        text = "当前任务：${taskState.currentTask}",
+                        text = trf("当前任务：{0}", taskState.currentTask),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -336,7 +338,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                 }
                 if (taskState.currentAction.isNotBlank()) {
                     Text(
-                        text = "当前步骤：${taskState.currentAction}",
+                        text = trf("当前步骤：{0}", taskState.currentAction),
                         style = MaterialTheme.typography.labelSmall,
                         color = Clay,
                         maxLines = 1,
@@ -351,30 +353,30 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (taskState.status == PhoneTaskStatus.PAUSED) {
-                PillButton("继续任务", highlighted = true, modifier = Modifier.weight(1f)) {
+                PillButton(tr("继续任务"), highlighted = true, modifier = Modifier.weight(1f)) {
                     PhoneTaskController.resume()
-                    statusFeedback = "已继续任务"
+                    statusFeedback = tr("已继续任务")
                 }
             } else {
                 PillButton(
-                    label = "暂停",
+                    label = tr("暂停"),
                     highlighted = false,
                     enabled = taskState.status == PhoneTaskStatus.RUNNING,
                     modifier = Modifier.weight(1f),
                 ) {
-                    PhoneTaskController.pause("已在设置页暂停任务")
-                    statusFeedback = "任务已暂停"
+                    PhoneTaskController.pause(tr("已在设置页暂停任务"))
+                    statusFeedback = tr("任务已暂停")
                 }
             }
             PillButton(
-                label = "立即停止",
+                label = tr("立即停止"),
                 highlighted = taskState.status == PhoneTaskStatus.RUNNING || taskState.status == PhoneTaskStatus.PAUSED,
                 danger = true,
                 enabled = taskState.status == PhoneTaskStatus.RUNNING || taskState.status == PhoneTaskStatus.PAUSED,
                 modifier = Modifier.weight(1f),
             ) {
-                PhoneTaskController.stop("已在设置页立即停止")
-                statusFeedback = "已发送立即停止指令"
+                PhoneTaskController.stop(tr("已在设置页立即停止"))
+                statusFeedback = tr("已发送立即停止指令")
             }
         }
     }
@@ -382,7 +384,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 3. 能力开关
-    PhoneSectionTitle("能力开关")
+    PhoneSectionTitle(tr("能力开关"))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,26 +393,26 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "按模块精确控制模型可调用的手机能力。",
+            text = tr("按模块精确控制模型可调用的手机能力。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        PillButton("全开", highlighted = false) {
+        PillButton(tr("全开"), highlighted = false) {
             PhoneControlPrefs.setAllCapabilities(
                 context,
                 PhoneCapability.entries.associateWith { true },
             )
-            statusFeedback = "已启用全部手机能力"
+            statusFeedback = tr("已启用全部手机能力")
         }
-        PillButton("仅观察", highlighted = false) {
+        PillButton(tr("仅观察"), highlighted = false) {
             PhoneControlPrefs.setAllCapabilities(
                 context,
                 PhoneCapability.entries.associateWith {
                     it == PhoneCapability.SCREEN_OBSERVE || it == PhoneCapability.DEVICE_STATUS
                 },
             )
-            statusFeedback = "已切换为仅观察模式"
+            statusFeedback = tr("已切换为仅观察模式")
         }
     }
 
@@ -426,12 +428,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = cap.label,
+                    text = tr(cap.label),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = cap.summary,
+                    text = tr(cap.summary),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -447,9 +449,9 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 4. 应用黑名单
-    PhoneSectionTitle("应用黑名单")
+    PhoneSectionTitle(tr("应用黑名单"))
     Text(
-        text = "每次屏幕观察与界面操作前都会检查当前应用；一旦进入黑名单应用，立即停止执行。",
+        text = tr("每次屏幕观察与界面操作前都会检查当前应用；一旦进入黑名单应用，立即停止执行。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
@@ -462,18 +464,18 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "已禁止 ${config.excludedPackages.size} 个应用",
+                    text = trf("已禁止 {0} 个应用", config.excludedPackages.size),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (config.excludedPackages.isEmpty()) "尚未添加禁止操控的应用" else "点击标签可快速移出黑名单",
+                    text = if (config.excludedPackages.isEmpty()) tr("尚未添加禁止操控的应用") else tr("点击标签可快速移出黑名单"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            PillButton("选择应用", highlighted = true) {
+            PillButton(tr("选择应用"), highlighted = true) {
                 showBlacklistPicker = true
             }
         }
@@ -508,9 +510,9 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 5. 确认设置
-    PhoneSectionTitle("确认设置")
+    PhoneSectionTitle(tr("确认设置"))
     Text(
-        text = "勾选后，模型执行对应高风险操作前会弹窗并推送通知请求你的明确确认。",
+        text = tr("勾选后，模型执行对应高风险操作前会弹窗并推送通知请求你的明确确认。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp),
@@ -527,12 +529,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = rule.label,
+                    text = tr(rule.label),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = rule.summary,
+                    text = tr(rule.summary),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -548,7 +550,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 5.5 应用技能库
-    PhoneSectionTitle("应用技能库（按 App 预置经验）")
+    PhoneSectionTitle(tr("应用技能库（按 App 预置经验）"))
     CardSurface {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -556,13 +558,13 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "打开应用时自动匹配技能",
+                    text = tr("打开应用时自动匹配技能"),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "仅向模型暴露命中应用的名称与简介，按需再读取完整步骤，减少探索消耗。",
+                    text = tr("仅向模型暴露命中应用的名称与简介，按需再读取完整步骤，减少探索消耗。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -580,13 +582,13 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "允许模型自动沉淀新技能",
+                    text = tr("允许模型自动沉淀新技能"),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "探索出新 App 的稳定路径后，允许调用 app_skill(save) 写入自定义技能库。",
+                    text = tr("探索出新 App 的稳定路径后，允许调用 app_skill(save) 写入自定义技能库。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -600,7 +602,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         Spacer(Modifier.height(10.dp))
         val enabledSkillCount = appSkills.count { it.enabled }
         Text(
-            text = "已装载 ${appSkills.size} 条技能（启用 $enabledSkillCount 条），支持 .md 与 .yaml。",
+            text = trf("已装载 {0} 条技能（启用 {1} 条），支持 .md 与 .yaml。", appSkills.size, enabledSkillCount),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -610,12 +612,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PillButton(
-                label = "管理技能库 (${appSkills.size})",
+                label = trf("管理技能库 ({0})", appSkills.size),
                 highlighted = true,
                 onClick = { showSkillLibrary = true },
             )
             PillButton(
-                label = "导入 .md / .yaml",
+                label = tr("导入 .md / .yaml"),
                 highlighted = false,
                 onClick = { importSkillLauncher.launch(arrayOf("*/*")) },
             )
@@ -625,7 +627,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 6. 操作动画
-    PhoneSectionTitle("操作动画与执行回执")
+    PhoneSectionTitle(tr("操作动画与执行回执"))
     CardSurface {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -633,12 +635,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "显示屏幕点击过程、四周跑马灯与顶部思考提示",
+                    text = tr("显示屏幕点击过程、四周跑马灯与顶部思考提示"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "操控期间展示边界跑马灯、思考过程与开始时的通知栏停止提醒，并回显系统设置结果。",
+                    text = tr("操控期间展示边界跑马灯、思考过程与开始时的通知栏停止提醒，并回显系统设置结果。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -655,18 +657,18 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PillButton("预览动画效果", highlighted = false) {
+            PillButton(tr("预览动画效果"), highlighted = false) {
                 val obs = PhoneObservationService.active
                 if (obs == null) {
-                    statusFeedback = "请先开启「CodeForge 手机操控」无障碍服务以展示屏幕动画"
+                    statusFeedback = tr("请先开启「CodeForge 手机操控」无障碍服务以展示屏幕动画")
                 } else {
                     obs.showPreviewDemo()
-                    statusFeedback = "已在屏幕展示跑马灯、顶部思考提示与点击过程预览"
+                    statusFeedback = tr("已在屏幕展示跑马灯、顶部思考提示与点击过程预览")
                 }
             }
             if (taskState.lastResult.isNotBlank()) {
                 Text(
-                    text = "最近回执：${taskState.lastResult}",
+                    text = trf("最近回执：{0}", taskState.lastResult),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (taskState.lastResultError) MaterialTheme.colorScheme.error else Clay,
                     maxLines = 2,
@@ -682,12 +684,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "随机点击延时与拟人按压（防点击失效）",
+                    text = tr("随机点击延时与拟人按压（防点击失效）"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "延长按压时长至 85–175ms 并加入步间随机延时与安全边界微偏移，当无障碍点击无反应时自动补发真实触摸手势。",
+                    text = tr("延长按压时长至 85–175ms 并加入步间随机延时与安全边界微偏移，当无障碍点击无反应时自动补发真实触摸手势。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -706,7 +708,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             ) {
                 PhoneClickDelayPreset.entries.forEach { preset ->
                     PillButton(
-                        label = preset.label,
+                        label = tr(preset.label),
                         highlighted = config.clickDelayPreset == preset,
                         onClick = { PhoneControlPrefs.setClickDelayPreset(context, preset) },
                     )
@@ -720,12 +722,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "任务完成后自动返回 CodeForge",
+                    text = tr("任务完成后自动返回 CodeForge"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "操控完成或输出对比结果时，若当前停留在外部 App，自动切回 CodeForge 前台展示结果。",
+                    text = tr("操控完成或输出对比结果时，若当前停留在外部 App，自动切回 CodeForge 前台展示结果。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -743,12 +745,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "回合结束自动停止操控",
+                    text = tr("回合结束自动停止操控"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "对话回合完成时自动停止任务态并收起屏幕跑马灯、思考提示与常驻通知。",
+                    text = tr("对话回合完成时自动停止任务态并收起屏幕跑马灯、思考提示与常驻通知。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -764,7 +766,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     SectionDivider()
 
     // 7. 记录与产物
-    PhoneSectionTitle("记录与产物")
+    PhoneSectionTitle(tr("记录与产物"))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -772,24 +774,24 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PillButton("执行记录 (${taskState.steps.size})", highlighted = recordTab == 0) {
+        PillButton(trf("执行记录 ({0})", taskState.steps.size), highlighted = recordTab == 0) {
             recordTab = 0
         }
-        PillButton("产物文件 (${artifacts.size})", highlighted = recordTab == 1) {
+        PillButton(trf("产物文件 ({0})", artifacts.size), highlighted = recordTab == 1) {
             recordTab = 1
         }
         Spacer(Modifier.weight(1f))
         PillButton(
-            label = if (recordTab == 0) "清空记录" else "清除产物",
+            label = if (recordTab == 0) tr("清空记录") else tr("清除产物"),
             highlighted = false,
             danger = true,
         ) {
             if (recordTab == 0) {
                 PhoneTaskController.clearHistory()
-                statusFeedback = "已清空执行记录"
+                statusFeedback = tr("已清空执行记录")
             } else {
                 PhoneArtifactStore.clearAll()
-                statusFeedback = "已清除全部截图、录屏与录音产物"
+                statusFeedback = tr("已清除全部截图、录屏与录音产物")
             }
         }
     }
@@ -799,7 +801,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     if (recordTab == 0) {
         if (taskState.steps.isEmpty()) {
             Text(
-                text = "暂无手机操控执行记录。",
+                text = tr("暂无手机操控执行记录。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -807,9 +809,10 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 taskState.steps.take(30).forEach { step ->
-                    val label = remember(step.tool, step.summary) {
+                    val lang = com.hxy.codeforge.ui.settings.AppSettings.language.value
+                    val label = remember(step.tool, step.summary, lang) {
                         val mapped = toolLabel("phone.${step.tool}", "{}")
-                        if (mapped == "调用了外部能力") step.summary else "$mapped · ${step.summary}"
+                        if (mapped == tr("调用了外部能力")) step.summary else "$mapped · ${step.summary}"
                     }
                     Row(
                         modifier = Modifier
@@ -827,7 +830,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = step.detail.ifBlank { if (step.success) "完成" else "失败" },
+                                text = step.detail.ifBlank { if (step.success) tr("完成") else tr("失败") },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (step.success) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                                 maxLines = 2,
@@ -845,7 +848,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                             )
                         }
                         Text(
-                            text = if (step.success) "成功" else "失败",
+                            text = if (step.success) tr("成功") else tr("失败"),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (step.success) Clay else MaterialTheme.colorScheme.error,
                         )
@@ -856,7 +859,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     } else {
         if (artifacts.isEmpty()) {
             Text(
-                text = "暂无截图、录屏或录音产物。",
+                text = tr("暂无截图、录屏或录音产物。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -870,7 +873,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                         onPreview = { previewArtifact = item },
                         onDelete = {
                             PhoneArtifactStore.delete(item.id)
-                            statusFeedback = "已删除 ${item.fileName}"
+                            statusFeedback = trf("已删除 {0}", item.fileName)
                         },
                     )
                 }
@@ -916,14 +919,14 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     priority = priority,
                     content = content,
                 ).onSuccess { saved ->
-                    statusFeedback = "已保存应用技能「${saved.name}」"
+                    statusFeedback = trf("已保存应用技能「{0}」", saved.name)
                 }.onFailure { err ->
-                    statusFeedback = "保存技能失败：${err.message}"
+                    statusFeedback = trf("保存技能失败：{0}", err.message)
                 }
             },
             onDeleteCustomSkill = { id ->
                 if (PhoneAppSkillStore.deleteCustomSkill(id)) {
-                    statusFeedback = "已删除自定义技能：$id"
+                    statusFeedback = trf("已删除自定义技能：{0}", id)
                 }
             },
             onImportClick = { importSkillLauncher.launch(arrayOf("*/*")) },
@@ -936,26 +939,26 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             artifact = item,
             onOpen = {
                 PhoneArtifactStore.openInSystem(context, item).onFailure {
-                    statusFeedback = "无法打开文件：${it.message}"
+                    statusFeedback = trf("无法打开文件：{0}", it.message)
                 }
             },
             onShare = {
                 PhoneArtifactStore.share(context, item).onFailure {
-                    statusFeedback = "无法分享文件：${it.message}"
+                    statusFeedback = trf("无法分享文件：{0}", it.message)
                 }
             },
             onExport = {
                 val exported = PhoneArtifactStore.exportToDownloads(context, item)
                 statusFeedback = if (exported != null) {
-                    "已导出到 Download/CodeForge/${exported.name}"
+                    trf("已导出到 Download/CodeForge/{0}", exported.name)
                 } else {
-                    "导出失败，请检查存储目录"
+                    tr("导出失败，请检查存储目录")
                 }
             },
             onDelete = {
                 PhoneArtifactStore.delete(item.id)
                 previewArtifact = null
-                statusFeedback = "已删除 ${item.fileName}"
+                statusFeedback = trf("已删除 {0}", item.fileName)
             },
             onDismiss = { previewArtifact = null },
         )
@@ -1076,36 +1079,36 @@ private fun ExtraPermissionsPanel(
 ) {
     CardSurface {
         PermissionRow(
-            title = "通知读取与按钮操作权限",
+            title = tr("通知读取与按钮操作权限"),
             granted = perms.notificationListenerEnabled,
-            grantedText = "已授予",
-            missingText = "未授予",
-            actionText = if (perms.notificationListenerEnabled) "设置" else "去开启",
+            grantedText = tr("已授予"),
+            missingText = tr("未授予"),
+            actionText = if (perms.notificationListenerEnabled) tr("设置") else tr("去开启"),
             onAction = onOpenNotifications,
         )
         PermissionRow(
-            title = "修改系统设置（亮度 / 自动旋转）",
+            title = tr("修改系统设置（亮度 / 自动旋转）"),
             granted = perms.writeSettingsGranted,
-            grantedText = "已授予",
-            missingText = "未授予",
-            actionText = if (perms.writeSettingsGranted) "设置" else "去开启",
+            grantedText = tr("已授予"),
+            missingText = tr("未授予"),
+            actionText = if (perms.writeSettingsGranted) tr("设置") else tr("去开启"),
             onAction = onOpenWriteSettings,
         )
         PermissionRow(
-            title = "勿扰模式控制权限",
+            title = tr("勿扰模式控制权限"),
             granted = perms.dndPolicyAccessGranted,
-            grantedText = "已授予",
-            missingText = "未授予",
-            actionText = if (perms.dndPolicyAccessGranted) "设置" else "去开启",
+            grantedText = tr("已授予"),
+            missingText = tr("未授予"),
+            actionText = if (perms.dndPolicyAccessGranted) tr("设置") else tr("去开启"),
             onAction = onOpenDnd,
         )
         val allRuntimeOk = perms.calendarGranted && perms.contactsGranted && perms.smsGranted
         PermissionRow(
-            title = "日历 / 联系人 / 短信权限（Android ${Build.VERSION.RELEASE}）",
+            title = trf("日历 / 联系人 / 短信权限（Android {0}）", Build.VERSION.RELEASE),
             granted = allRuntimeOk,
-            grantedText = "已授予",
-            missingText = "部分或全部未授予",
-            actionText = if (allRuntimeOk) "已就绪" else "一键申请",
+            grantedText = tr("已授予"),
+            missingText = tr("部分或全部未授予"),
+            actionText = if (allRuntimeOk) tr("已就绪") else tr("一键申请"),
             onAction = onRequestRuntimeBatch,
         )
     }
@@ -1156,7 +1159,7 @@ private fun ArtifactRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = artifact.type.label,
+                    text = tr(artifact.type.label),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                     fontWeight = FontWeight.SemiBold,
@@ -1174,7 +1177,7 @@ private fun ArtifactRow(
             )
             Text(
                 text = buildString {
-                    append(artifact.type.label)
+                    append(tr(artifact.type.label))
                     append(" · ")
                     append(EnvKit.formatFileSize(artifact.sizeBytes))
                     if (artifact.width > 0 && artifact.height > 0) {
@@ -1194,7 +1197,7 @@ private fun ArtifactRow(
             )
         }
         Text(
-            text = "删除",
+            text = tr("删除"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier

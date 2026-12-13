@@ -31,13 +31,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /** 权限模式三档：本地乐观更新 + 热写到内核（/api/perm）。 */
 fun ChatViewModel.setPermissionMode(mode: PermissionMode) {
     _state.update { it.copy(permissionMode = mode) }
     AppSettings.setLastPermission(mode.name)
     api?.let { a -> viewModelScope.launch { a.setPerm(mode.name.lowercase()) } }
-    toast("权限：${mode.label}")
+    toast(trf("权限：{0}", mode.label))
 }
 
 /** 选择模型：POST /api/config {model}（内核侧切通道），本地胶囊即时跟随。 */
@@ -67,7 +69,7 @@ fun ChatViewModel.applyModel(id: String) {
                 // 换模型会换上下文窗口（ctx_in）与压缩预算：不拉一次 context 帧，
                 // 输入卡外圈的占比还按旧窗口画（1M 模型仍显示接近压缩线）
                 transport?.pullContext()
-                toast("已切换到 $id")
+                toast(trf("已切换到 {0}", id))
             }
             is KernelApi.ApiResult.Err -> _state.update { it.copy(banner = Banner(r.message, true)) }
         }
@@ -152,7 +154,7 @@ fun ChatViewModel.updateRetryConfig(attempts: Int?, mode: String?, intervalSec: 
         )) {
             is KernelApi.ApiResult.Ok -> {
                 refreshKernelSummaries()
-                toast("重试设置已保存")
+                toast(tr("重试设置已保存"))
             }
             is KernelApi.ApiResult.Err -> _state.update { it.copy(banner = Banner(r.message, true)) }
         }
@@ -293,7 +295,7 @@ fun ChatViewModel.startTask(command: String, label: String = "") {
     viewModelScope.launch {
         when (val r = a.startTask(trimmed, label.trim())) {
             is KernelApi.ApiResult.Ok -> {
-                toast("后台任务已启动")
+                toast(tr("后台任务已启动"))
                 refreshTasks()
             }
 
@@ -309,7 +311,7 @@ fun ChatViewModel.killTask(id: String) {
     viewModelScope.launch {
         when (val r = a.killTask(id)) {
             is KernelApi.ApiResult.Ok -> {
-                toast("已取消任务")
+                toast(tr("已取消任务"))
                 refreshTasks()
             }
 
@@ -332,8 +334,8 @@ fun ChatViewModel.setBuiltinPluginModify(id: String, allowModify: Boolean) {
     viewModelScope.launch {
         when (val r = a.setBuiltinPluginModify(id, allowModify)) {
             is KernelApi.ApiResult.Ok -> toast(
-                if (allowModify) "逆向修改能力已开启（注意保留原件备份）"
-                else "已切回只读逆向模式",
+                if (allowModify) tr("逆向修改能力已开启（注意保留原件备份）")
+                else tr("已切回只读逆向模式"),
             )
             is KernelApi.ApiResult.Err -> toast(r.message, isError = true)
         }
@@ -351,7 +353,7 @@ fun ChatViewModel.setMcpPlugin(id: String, enabled: Boolean) {
         when (val r = a.setPlugin(id, enabled)) {
             is KernelApi.ApiResult.Ok -> {
                 loadKernelExtras()
-                toast(if (enabled) "已启用 $id" else "已停用 $id")
+                toast(if (enabled) trf("已启用 {0}", id) else trf("已停用 {0}", id))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -372,7 +374,7 @@ fun ChatViewModel.discoverModels(
 ) {
     val a = api ?: run {
         bannerNoKernel()
-        onResult(emptyList(), "内核未连接", false)
+        onResult(emptyList(), tr("内核未连接"), false)
         return
     }
     viewModelScope.launch {
@@ -388,7 +390,7 @@ fun ChatViewModel.discoverModels(
         )) {
             is KernelApi.ApiResult.Ok -> onResult(
                 r.value.models,
-                if (r.value.models.isEmpty()) "未探测到模型：检查供应商密钥/地址或上游是否支持 /models" else null,
+                if (r.value.models.isEmpty()) tr("未探测到模型：检查供应商密钥/地址或上游是否支持 /models") else null,
                 r.value.keyFromActive,
             )
 
@@ -422,7 +424,7 @@ fun ChatViewModel.saveModel(id: String, displayName: String, provider: String) {
                 if (_state.value.kernelConfig?.model == id) {
                     transport?.pullContext()
                 }
-                toast("已添加模型 $id")
+                toast(trf("已添加模型 {0}", id))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -438,7 +440,7 @@ fun ChatViewModel.deleteModel(id: String) {
         when (val r = a.deleteModel(id)) {
             is KernelApi.ApiResult.Ok -> {
                 refreshKernelSummaries()
-                toast("已删除模型 $id")
+                toast(trf("已删除模型 {0}", id))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -469,10 +471,10 @@ fun ChatViewModel.saveModelFull(
     inheritKey: Boolean = true,
     onDone: (ok: Boolean, message: String?) -> Unit = { _, _ -> },
 ) {
-    val a = api ?: run { bannerNoKernel(); onDone(false, "内核未连接"); return }
+    val a = api ?: run { bannerNoKernel(); onDone(false, tr("内核未连接")); return }
     if (id.isBlank()) {
-        toast("模型 id 不能为空", isError = true)
-        onDone(false, "模型 id 不能为空")
+        toast(tr("模型 id 不能为空"), isError = true)
+        onDone(false, tr("模型 id 不能为空"))
         return
     }
     val preset = ModelPresets.resolveOrDefault(id)
@@ -506,13 +508,13 @@ fun ChatViewModel.saveModelFull(
                         is KernelApi.ApiResult.Ok -> {
                             // 刚改的 ctx_in 要立刻反映到占比环与压缩预算
                             transport?.pullContext()
-                            toast("模型已保存，已应用到当前会话")
+                            toast(tr("模型已保存，已应用到当前会话"))
                         }
                         is KernelApi.ApiResult.Err ->
-                            toast("模型已保存，但应用失败：${ap.message}", isError = true)
+                            toast(trf("模型已保存，但应用失败：{0}", ap.message), isError = true)
                     }
                 } else {
-                    toast("模型已保存")
+                    toast(tr("模型已保存"))
                 }
                 onDone(true, null)
             }
@@ -531,7 +533,7 @@ fun ChatViewModel.saveModelFull(
  * [onResult] 第一个参数是成功文案（含延迟），第二个是失败原因。
  */
 fun ChatViewModel.testModel(id: String, onResult: (String?, String?) -> Unit) {
-    val a = api ?: run { onResult(null, "内核未连接"); return }
+    val a = api ?: run { onResult(null, tr("内核未连接")); return }
     viewModelScope.launch {
         // 测的是**这条模型自己的**通道：带上它的供应商 id，
         // 内核才会用该供应商的地址/协议/密钥，而不是当前生效的那条。
@@ -625,7 +627,7 @@ fun ChatViewModel.saveProvider(
             is KernelApi.ApiResult.Ok -> {
                 refreshProviderDetails()
                 loadKernelExtras()
-                _state.update { it.copy(banner = Banner("供应商已保存", isError = false)) }
+                _state.update { it.copy(banner = Banner(tr("供应商已保存"), isError = false)) }
                 // 内核当前生效的模型不在模型库里 = 眼下**没有任何可用通道**。
                 // 用户刚把 Key 填好了 —— 这时直接把该供应商下的模型切过去，
                 // 别让 App 停在「配好了却用不了」的状态。
@@ -652,7 +654,7 @@ fun ChatViewModel.deleteProvider(id: String) {
                 _state.update { st ->
                     st.copy(
                         providerDetails = st.providerDetails.filterNot { it.id == id },
-                        banner = Banner("已删除供应商", isError = false),
+                        banner = Banner(tr("已删除供应商"), isError = false),
                     )
                 }
                 refreshProviderDetails()
@@ -717,7 +719,7 @@ internal fun ChatViewModel.seedDeepSeekIfEmpty(providers: List<KernelApi.Provide
             is KernelApi.ApiResult.Err -> {
                 seededDeepSeek = false
                 _state.update {
-                    it.copy(banner = Banner("预置供应商失败：${sr.message}", isError = true))
+                    it.copy(banner = Banner(trf("预置供应商失败：{0}", sr.message), isError = true))
                 }
                 return@launch
             }
@@ -734,7 +736,7 @@ internal fun ChatViewModel.seedDeepSeekIfEmpty(providers: List<KernelApi.Provide
         )) {
             is KernelApi.ApiResult.Ok -> Unit
             is KernelApi.ApiResult.Err -> _state.update {
-                it.copy(banner = Banner("预置模型失败：${mr.message}", isError = true))
+                it.copy(banner = Banner(trf("预置模型失败：{0}", mr.message), isError = true))
             }
         }
         when (val r = a.listProviderDetails()) {
@@ -752,8 +754,7 @@ internal fun ChatViewModel.seedDeepSeekIfEmpty(providers: List<KernelApi.Provide
                 _state.update {
                     it.copy(
                         banner = Banner(
-                            "已预置 DeepSeek 官方与 DeepSeek Flash，但还差一把 API Key —— " +
-                                "到「设置 → 模型服务 → 供应商」填上即可使用",
+                            tr("已预置 DeepSeek 官方与 DeepSeek Flash，但还差一把 API Key —— 到「设置 → 模型服务 → 供应商」填上即可使用"),
                             isError = false,
                         )
                     )

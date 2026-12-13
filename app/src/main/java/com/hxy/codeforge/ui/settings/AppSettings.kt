@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import com.hxy.codeforge.ui.common.UiLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,7 @@ object AppSettings {
     private const val KEY_STT_CLOUD_CLEAN = "stt_cloud_clean"
     private const val KEY_LAST_SESSION_ID = "last_session_id"
     private const val KEY_NOTIFY_ENABLED = "notify_enabled"
+    private const val KEY_UI_LANGUAGE = "ui_language"
 
     /** 外观值域：模糊 0–40 dp，亮度 20–100（%），越界一律夹取。 */
     const val BACKGROUND_BLUR_MAX = 40
@@ -109,6 +111,9 @@ object AppSettings {
 
     /** 任务完成系统通知开关。 */
     val notifyEnabled = mutableStateOf(true)
+
+    /** 应用界面显示语言（仅作用于 UI，不改变提示词或内核协议）。 */
+    val language = mutableStateOf(UiLanguage.ZH_CN)
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -176,6 +181,18 @@ object AppSettings {
         sttCloudClean.value = p.getBoolean(KEY_STT_CLOUD_CLEAN, true)
         lastSessionId.value = p.getString(KEY_LAST_SESSION_ID, null) ?: ""
         notifyEnabled.value = p.getBoolean(KEY_NOTIFY_ENABLED, true)
+        val systemLocale = if (!context.resources.configuration.locales.isEmpty) {
+            context.resources.configuration.locales[0]
+        } else {
+            java.util.Locale.getDefault()
+        }
+        val sysDefaultLang = UiLanguage.resolveSystemLanguage(systemLocale)
+        val savedLanguage = p.getString(KEY_UI_LANGUAGE, null)
+        language.value = if (savedLanguage.isNullOrBlank()) {
+            sysDefaultLang
+        } else {
+            UiLanguage.fromCode(savedLanguage, fallback = sysDefaultLang)
+        }
     }
 
     /** 标记首次供应商预置已完成；之后任何空列表都不再自动补 DeepSeek。 */
@@ -327,6 +344,12 @@ object AppSettings {
     fun setNotifyEnabled(enabled: Boolean) {
         notifyEnabled.value = enabled
         prefs?.edit()?.putBoolean(KEY_NOTIFY_ENABLED, enabled)?.apply()
+    }
+
+    /** 应用界面显示语言（同步落盘，即时驱动 Compose 重组）。 */
+    fun setLanguage(value: UiLanguage) {
+        language.value = value
+        prefs?.edit()?.putString(KEY_UI_LANGUAGE, value.code)?.commit()
     }
 
 }

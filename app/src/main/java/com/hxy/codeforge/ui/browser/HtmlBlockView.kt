@@ -30,6 +30,7 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * 对话流内的嵌入式 WebView HTML 块，高度按内容自适应并限制在 [MIN_H]..[MAX_H] 之间。
@@ -38,7 +39,7 @@ import com.hxy.codeforge.ui.theme.Clay
 fun HtmlBlockView(
     html: String,
     modifier: Modifier = Modifier,
-    title: String = "网页",
+    title: String = tr("网页"),
     onOpenInApp: ((BrowserTarget) -> Unit)? = null,
     onOpenExternal: ((String) -> Unit)? = null,
 ) {
@@ -71,11 +72,11 @@ fun HtmlBlockView(
                     .padding(start = 6.dp)
                     .weight(1f),
             )
-            ToolChip("打开") {
+            ToolChip(tr("打开")) {
                 val t = BrowserTarget.Html(title, html)
                 if (onOpenInApp != null) onOpenInApp(t) else controller?.open(t)
             }
-            ToolChip("系统浏览器") {
+            ToolChip(tr("系统浏览器")) {
                 if (onOpenExternal != null) {
                     onOpenExternal(html)
                 } else {
@@ -115,7 +116,7 @@ fun HtmlBlockView(
                                 "send" -> mainHandler.post { currentActions?.onSend?.invoke(ev.payload) }
                                 "prefill" -> mainHandler.post {
                                     currentActions?.onPrefill?.invoke(ev.payload)
-                                    currentActions?.onToast?.invoke("已填入下方输入框，点发送即可提交")
+                                    currentActions?.onToast?.invoke(tr("已填入下方输入框，点发送即可提交"))
                                 }
                                 "toast" -> mainHandler.post { currentActions?.onToast?.invoke(ev.payload) }
                             }
@@ -149,7 +150,7 @@ fun HtmlBlockView(
 @Composable
 fun HtmlLoadingBlock(
     modifier: Modifier = Modifier,
-    title: String = "网页",
+    title: String = tr("网页"),
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -186,12 +187,12 @@ fun HtmlLoadingBlock(
                     strokeWidth = 2.5.dp,
                 )
                 Text(
-                    text = "正在生成",
+                    text = tr("正在生成"),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "网页内容生成中，完成后自动显示",
+                    text = tr("网页内容生成中，完成后自动显示"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -126,6 +126,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.min
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 
 // 附件面板
@@ -166,15 +168,15 @@ internal fun AttachPanel(
     ) {
         // 二级入口摆在面板最上面：Skills 和技能（上拉框选完插入 @）、当前目录的文件
         PanelEntryRow(
-            title = "Skills 和技能",
-            subtitle = "技能与内置插件，点选即插入 @ 提及",
+            title = tr("Skills 和技能"),
+            subtitle = tr("技能与内置插件，点选即插入 @ 提及"),
             glyph = Glyph.Cube,
             onClick = onOpenSkills,
         )
         if (onOpenWorkspaceFiles != null) {
             PanelEntryRow(
-                title = "当前目录的文件",
-                subtitle = "浏览工作区文件并引用到对话",
+                title = tr("当前目录的文件"),
+                subtitle = tr("浏览工作区文件并引用到对话"),
                 glyph = Glyph.Folder,
                 onClick = onOpenWorkspaceFiles,
             )
@@ -182,7 +184,7 @@ internal fun AttachPanel(
         Spacer(Modifier.height(8.dp))
         if (recent.isEmpty()) {
             Text(
-                text = "暂无最近文件，从下方拍照 / 相册 / 文件添加",
+                text = tr("暂无最近文件，从下方拍照 / 相册 / 文件添加"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -191,7 +193,7 @@ internal fun AttachPanel(
             )
         } else {
             Text(
-                text = "最近文件",
+                text = tr("最近文件"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 6.dp),
@@ -216,9 +218,9 @@ internal fun AttachPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AttachCell("拍照", Glyph.Camera, Modifier.weight(1f), onClick = onTakePhoto)
-            AttachCell("相册", Glyph.Photo, Modifier.weight(1f), onClick = onPickImage)
-            AttachCell("文件", Glyph.FileDoc, Modifier.weight(1f), onClick = onPickFile)
+            AttachCell(tr("拍照"), Glyph.Camera, Modifier.weight(1f), onClick = onTakePhoto)
+            AttachCell(tr("相册"), Glyph.Photo, Modifier.weight(1f), onClick = onPickImage)
+            AttachCell(tr("文件"), Glyph.FileDoc, Modifier.weight(1f), onClick = onPickFile)
         }
     }
 }
@@ -597,7 +599,7 @@ internal fun SkillsSheet(
                     )
                 }
                 Text(
-                    text = "Skills 和技能",
+                    text = tr("Skills 和技能"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -608,28 +610,32 @@ internal fun SkillsSheet(
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                SheetSectionLabel("技能")
+                SheetSectionLabel(tr("技能"))
                 skills.forEach { (slug, desc) ->
                     SheetEntryRow(
                         title = slug.removePrefix("@"),
                         subtitle = desc,
-                        kind = "技能",
+                        kind = tr("技能"),
                         onClick = { onPick(slug.removePrefix("@")) },
                     )
                 }
-                if (skills.isEmpty()) SheetEmptyRow("内核未返回技能列表")
+                if (skills.isEmpty()) SheetEmptyRow(tr("内核未返回技能列表"))
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SheetSectionLabel("内置插件")
+                SheetSectionLabel(tr("内置插件"))
                 builtinPlugins.forEach { (id, name, enabled) ->
                     SheetEntryRow(
                         title = name.ifBlank { id.removePrefix("@") },
-                        subtitle = "@" + id.removePrefix("@") + if (enabled) "" else " · 已关闭",
-                        kind = "插件",
+                        subtitle = if (enabled) {
+                            "@" + id.removePrefix("@")
+                        } else {
+                            trf("@{0} · 已关闭", id.removePrefix("@"))
+                        },
+                        kind = tr("插件"),
                         onClick = { onPick(id.removePrefix("@")) },
                     )
                 }
-                if (builtinPlugins.isEmpty()) SheetEmptyRow("内核未返回内置插件")
+                if (builtinPlugins.isEmpty()) SheetEmptyRow(tr("内核未返回内置插件"))
             }
         }
     }

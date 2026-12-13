@@ -80,6 +80,8 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import org.json.JSONObject
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 消息正文渲染入口。
@@ -143,7 +145,7 @@ internal fun SvgLoadingBlock(modifier: Modifier = Modifier) {
             strokeWidth = 2.dp,
         )
         Text(
-            text = "正在绘制矢量图…",
+            text = tr("正在绘制矢量图…"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -827,7 +829,7 @@ private fun SvgWebCanvas(
                                     }
                                     "prefill" -> mainHandler.post {
                                         chatActions?.onPrefill?.invoke(ev.payload)
-                                        chatActions?.onToast?.invoke("已填入下方输入框，点发送即可提交")
+                                        chatActions?.onToast?.invoke(tr("已填入下方输入框，点发送即可提交"))
                                         latestOnAction?.invoke()
                                     }
                                     "toast" -> mainHandler.post { chatActions?.onToast?.invoke(ev.payload) }
@@ -932,7 +934,7 @@ private fun SvgWebCanvas(
 fun MessageSvgBlock(
     svg: String,
     modifier: Modifier = Modifier,
-    title: String = "SVG 矢量图",
+    title: String = tr("SVG 矢量图"),
     streaming: Boolean = false,
 ) {
     val normalized = remember(svg) { normalizeSvgForRender(svg) }
@@ -1001,7 +1003,7 @@ fun MessageSvgBlock(
         if (!streaming) {
             if (interactive) {
                 Text(
-                    text = "全屏",
+                    text = tr("全屏"),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                     modifier = Modifier
@@ -1051,7 +1053,7 @@ private fun SvgActionPill(label: String, onClick: () -> Unit) {
 @Composable
 internal fun FullscreenSvgViewer(
     svg: String,
-    title: String = "SVG 矢量图",
+    title: String = tr("SVG 矢量图"),
     initialLightCanvas: Boolean = true,
     onClose: () -> Unit,
 ) {
@@ -1097,22 +1099,22 @@ internal fun FullscreenSvgViewer(
                     modifier = Modifier.weight(1f),
                 )
                 if (!showSource) {
-                    SvgActionPill(label = "重置") {
+                    SvgActionPill(label = tr("重置")) {
                         resetSeq++
                     }
-                    SvgActionPill(label = if (lightCanvas) "暖白底" else "深色底") {
+                    SvgActionPill(label = if (lightCanvas) tr("暖白底") else tr("深色底")) {
                         lightCanvas = !lightCanvas
                     }
                 }
-                SvgActionPill(label = if (showSource) "预览" else "源码") {
+                SvgActionPill(label = if (showSource) tr("预览") else tr("源码")) {
                     showSource = !showSource
                 }
-                SvgActionPill(label = "复制") {
+                SvgActionPill(label = tr("复制")) {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                     cm?.setPrimaryClip(android.content.ClipData.newPlainText("svg", svg.trim()))
-                    Toast.makeText(ctx, "已复制 SVG 源码", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, tr("已复制 SVG 源码"), Toast.LENGTH_SHORT).show()
                 }
-                SvgActionPill(label = "关闭", onClick = onClose)
+                SvgActionPill(label = tr("关闭"), onClick = onClose)
             }
 
             if (showSource) {
@@ -1195,7 +1197,7 @@ fun MessageImageBlock(url: String, alt: String, modifier: Modifier = Modifier) {
     if (loadedSvg != null) {
         val label = alt.ifBlank {
             url.substringAfterLast('/').substringBefore('?').takeIf { !it.startsWith("data:") }.orEmpty()
-                .ifBlank { "SVG 矢量图" }
+                .ifBlank { tr("SVG 矢量图") }
         }
         MessageSvgBlock(svg = loadedSvg, modifier = modifier, title = label)
         return
@@ -1204,7 +1206,7 @@ fun MessageImageBlock(url: String, alt: String, modifier: Modifier = Modifier) {
     when (val s = state) {
         is ImgState.Ok -> Image(
             bitmap = s.bitmap.asImageBitmap(),
-            contentDescription = alt.ifBlank { "消息图片" },
+            contentDescription = alt.ifBlank { tr("消息图片") },
             contentScale = ContentScale.FillWidth,
             modifier = modifier
                 .fillMaxWidth()
@@ -1212,7 +1214,7 @@ fun MessageImageBlock(url: String, alt: String, modifier: Modifier = Modifier) {
                 .clickable { fullscreen = true },
         )
 
-        is ImgState.Err -> MediaErrorRow("图片加载失败：$url")
+        is ImgState.Err -> MediaErrorRow(trf("图片加载失败：{0}", url))
         ImgState.Loading -> Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -1289,7 +1291,7 @@ fun MessageVideoBlock(url: String, modifier: Modifier = Modifier) {
 
     if (error) {
         // 与图片块同款：失败态整块换错误行，不留黑屏
-        MediaErrorRow("视频加载失败：$url")
+        MediaErrorRow(trf("视频加载失败：{0}", url))
     } else {
         Box(
             modifier = modifier
@@ -1694,7 +1696,7 @@ internal fun FullscreenBitmapViewer(bitmap: android.graphics.Bitmap, onClose: ()
         ) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = "全屏查看",
+                contentDescription = tr("全屏查看"),
                 contentScale = ContentScale.FillWidth,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1744,7 +1746,7 @@ internal fun FullscreenImageViewer(path: String, onClose: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "该附件类型暂不支持全屏预览",
+                        text = tr("该附件类型暂不支持全屏预览"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1807,7 +1809,7 @@ internal fun isAudioPath(url: String): Boolean {
  */
 fun launchMediaUri(context: android.content.Context, url: String, root: String) {
     if (url.isBlank()) {
-        Toast.makeText(context, "未指定跳转链接", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("未指定跳转链接"), Toast.LENGTH_SHORT).show()
         return
     }
     val uri = if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
@@ -1815,7 +1817,7 @@ fun launchMediaUri(context: android.content.Context, url: String, root: String) 
     } else {
         val file = attachmentFile(context, url, root)
         if (!file.exists()) {
-            Toast.makeText(context, "本地媒体文件不存在：${file.name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, trf("本地媒体文件不存在：{0}", file.name), Toast.LENGTH_SHORT).show()
             return
         }
         try {
@@ -1854,7 +1856,7 @@ fun launchMediaUri(context: android.content.Context, url: String, root: String) 
             }
             context.startActivity(fallbackIntent)
         } catch (e: Exception) {
-            Toast.makeText(context, "无法打开媒体：${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, trf("无法打开媒体：{0}", e.message), Toast.LENGTH_SHORT).show()
         }
     }
 }
@@ -1878,7 +1880,7 @@ fun MediaJumpCard(
     val displayName = if (hasUrl) {
         url.substringAfterLast('/').substringBefore('?').ifBlank { url }
     } else {
-        if (isVideo) "点击跳转外部视频播放器" else "点击跳转外部音频播放器"
+        if (isVideo) tr("点击跳转外部视频播放器") else tr("点击跳转外部音频播放器")
     }
 
     Row(
@@ -1927,7 +1929,7 @@ fun MediaJumpCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = if (isVideo) "▶ 视频" else "▶ 音频",
+                    text = if (isVideo) tr("▶ 视频") else tr("▶ 音频"),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = Clay,
                 )
@@ -1939,7 +1941,7 @@ fun MediaJumpCard(
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     ) {
                         Text(
-                            text = if (url.startsWith("http")) "网络" else "本地",
+                            text = if (url.startsWith("http")) tr("网络") else tr("本地"),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1966,7 +1968,7 @@ fun MediaJumpCard(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
             Text(
-                text = "打开",
+                text = tr("打开"),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                 color = Clay,
             )

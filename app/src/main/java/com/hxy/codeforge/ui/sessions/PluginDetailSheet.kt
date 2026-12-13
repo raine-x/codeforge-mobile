@@ -53,11 +53,12 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /** 纯文本技能能力边界固定说明。 */
 internal const val SKILL_BOUNDARY_NOTICE =
-    "能力边界：纯文本技能只向模型注入知识、流程与检查清单，本身不能直接执行代码。" +
-        "若技能正文引用了随包脚本（如 references/xxx.py），模型仍需通过 run_command 工具（受容器环境与审批策略约束）运行。"
+    "能力边界：纯文本技能只向模型注入知识、流程与检查清单，本身不能直接执行代码。若技能正文引用了随包脚本（如 references/xxx.py），模型仍需通过 run_command 工具（受容器环境与审批策略约束）运行。"
 
 /**
  * 已安装动态插件的详情弹层：
@@ -178,11 +179,11 @@ fun PluginDetailSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         val statusLabel = when {
-                            !plugin.enabled -> "未启用（已停用）"
-                            manifest.isPureSkill -> "已启用 · 随工作区自动同步技能"
-                            mcpStatus?.loaded == true -> "运行中 · 已加载 ${pluginTools.size} 个工具"
-                            mcpStatus?.configured == true -> "已启用（等待内核加载或加载失败）"
-                            else -> "已启用"
+                            !plugin.enabled -> tr("未启用（已停用）")
+                            manifest.isPureSkill -> tr("已启用 · 随工作区自动同步技能")
+                            mcpStatus?.loaded == true -> trf("运行中 · 已加载 {0} 个工具", pluginTools.size)
+                            mcpStatus?.configured == true -> tr("已启用（等待内核加载或加载失败）")
+                            else -> tr("已启用")
                         }
                         Text(
                             text = statusLabel,
@@ -192,7 +193,7 @@ fun PluginDetailSheet(
                         )
                         if (manifest.isPureSkill) {
                             Text(
-                                text = "停用后将从当前工作区移除技能副本，重新启用即恢复",
+                                text = tr("停用后将从当前工作区移除技能副本，重新启用即恢复"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -206,7 +207,7 @@ fun PluginDetailSheet(
                 }
 
                 // 基本信息
-                SectionCard(title = "基本信息") {
+                SectionCard(title = tr("基本信息")) {
                     if (manifest.description.isNotBlank()) {
                         Text(
                             text = manifest.description,
@@ -215,13 +216,13 @@ fun PluginDetailSheet(
                         )
                     }
                     if (manifest.author.isNotBlank()) {
-                        MetaKeyValueRow("作者", manifest.author)
+                        MetaKeyValueRow(tr("作者"), manifest.author)
                     }
                     if (manifest.homepage.isNotBlank()) {
-                        MetaKeyValueRow("主页", manifest.homepage)
+                        MetaKeyValueRow(tr("主页"), manifest.homepage)
                     }
                     if (manifest.endpoint.isNotBlank()) {
-                        MetaKeyValueRow("端点", manifest.endpoint, monospace = true)
+                        MetaKeyValueRow(tr("端点"), manifest.endpoint, monospace = true)
                     }
                     if (manifest.command.isNotBlank()) {
                         val cmdFull = buildString {
@@ -231,10 +232,10 @@ fun PluginDetailSheet(
                                 append(manifest.args.joinToString(" "))
                             }
                         }
-                        MetaKeyValueRow("启动命令", cmdFull, monospace = true)
+                        MetaKeyValueRow(tr("启动命令"), cmdFull, monospace = true)
                     }
                     if (plugin.sourceFileName.isNotBlank()) {
-                        MetaKeyValueRow("来源文件", plugin.sourceFileName)
+                        MetaKeyValueRow(tr("来源文件"), plugin.sourceFileName)
                     }
                     if (plugin.sha256.isNotBlank()) {
                         MetaKeyValueRow("SHA-256", plugin.sha256.take(16) + "…", monospace = true)
@@ -246,19 +247,19 @@ fun PluginDetailSheet(
 
                 // 密钥填写（permissions.secrets 或 env 中声明的密钥）
                 if (secretKeys.isNotEmpty()) {
-                    SectionCard(title = "密钥配置（环境变量）") {
+                    SectionCard(title = tr("密钥配置（环境变量）")) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "保存后将通过热重载注入插件进程环境变量",
+                                text = tr("保存后将通过热重载注入插件进程环境变量"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = if (revealSecrets) "隐藏明文" else "显示明文",
+                                text = if (revealSecrets) tr("隐藏明文") else tr("显示明文"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Clay,
                                 modifier = Modifier
@@ -293,7 +294,7 @@ fun PluginDetailSheet(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             ActionPillButton(
-                                text = if (savingSecrets) "保存中…" else "保存密钥",
+                                text = if (savingSecrets) tr("保存中…") else tr("保存密钥"),
                                 primary = true,
                                 enabled = !savingSecrets,
                                 onClick = {
@@ -313,12 +314,12 @@ fun PluginDetailSheet(
 
                 // 工具列表（可执行插件）
                 if (!manifest.isPureSkill) {
-                    SectionCard(title = "已注册工具（${pluginTools.size}）") {
+                    SectionCard(title = trf("已注册工具（{0}）", pluginTools.size)) {
                         if (pluginTools.isEmpty()) {
                             val hint = if (!plugin.enabled) {
-                                "插件当前已停用，启用后内核将热加载并注册 ${manifest.id}.* 工具。"
+                                trf("插件当前已停用，启用后内核将热加载并注册 {0}.* 工具。", manifest.id)
                             } else {
-                                "暂未检测到 ${manifest.id}.* 工具。请确认网络连接、命令环境或所需密钥已配置妥当。"
+                                trf("暂未检测到 {0}.* 工具。请确认网络连接、命令环境或所需密钥已配置妥当。", manifest.id)
                             }
                             Text(
                                 text = hint,
@@ -361,9 +362,9 @@ fun PluginDetailSheet(
 
                 // README 说明
                 if (plugin.readme.isNotBlank()) {
-                    SectionCard(title = "插件说明（README）") {
+                    SectionCard(title = tr("插件说明（README）")) {
                         Text(
-                            text = if (showReadme) "收起说明" else "展开查看完整说明",
+                            text = if (showReadme) tr("收起说明") else tr("展开查看完整说明"),
                             style = MaterialTheme.typography.labelSmall,
                             color = Clay,
                             modifier = Modifier
@@ -398,7 +399,7 @@ fun PluginDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ActionPillButton(
-                    text = "导入新版本更新",
+                    text = tr("导入新版本更新"),
                     primary = false,
                     onClick = {
                         onDismiss()
@@ -408,12 +409,12 @@ fun PluginDetailSheet(
                 Spacer(Modifier.weight(1f))
                 if (confirmUninstall) {
                     ActionPillButton(
-                        text = "取消",
+                        text = tr("取消"),
                         primary = false,
                         onClick = { confirmUninstall = false },
                     )
                     ActionPillButton(
-                        text = "确认卸载",
+                        text = tr("确认卸载"),
                         primary = true,
                         danger = true,
                         onClick = {
@@ -423,7 +424,7 @@ fun PluginDetailSheet(
                     )
                 } else {
                     ActionPillButton(
-                        text = "卸载插件",
+                        text = tr("卸载插件"),
                         primary = false,
                         danger = true,
                         onClick = { confirmUninstall = true },
@@ -485,7 +486,7 @@ fun ManualMcpDetailSheet(
                         PluginTypeBadge(type = mcp.type.ifBlank { "mcp" }, hasSkills = false)
                     }
                     Text(
-                        text = "${mcp.id} · 手动添加",
+                        text = trf("{0} · 手动添加", mcp.id),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -500,18 +501,18 @@ fun ManualMcpDetailSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SectionCard(title = "连接配置") {
+            SectionCard(title = tr("连接配置")) {
                 val statusText = when {
-                    mcp.loaded -> "运行中（已加载 ${pluginTools.size} 个工具）"
-                    mcp.configured -> "已启用（等待加载或启动失败）"
-                    else -> "未启用"
+                    mcp.loaded -> trf("运行中（已加载 {0} 个工具）", pluginTools.size)
+                    mcp.configured -> tr("已启用（等待加载或启动失败）")
+                    else -> tr("未启用")
                 }
-                MetaKeyValueRow("状态", statusText)
+                MetaKeyValueRow(tr("状态"), statusText)
                 if (mcp.description.isNotBlank()) {
-                    MetaKeyValueRow("描述", mcp.description)
+                    MetaKeyValueRow(tr("描述"), mcp.description)
                 }
                 if (mcp.endpoint.isNotBlank()) {
-                    MetaKeyValueRow("端点", mcp.endpoint, monospace = true)
+                    MetaKeyValueRow(tr("端点"), mcp.endpoint, monospace = true)
                 }
                 if (mcp.command.isNotBlank()) {
                     val cmd = buildString {
@@ -521,17 +522,17 @@ fun ManualMcpDetailSheet(
                             append(mcp.args.joinToString(" "))
                         }
                     }
-                    MetaKeyValueRow("启动命令", cmd, monospace = true)
+                    MetaKeyValueRow(tr("启动命令"), cmd, monospace = true)
                 }
                 if (mcp.path.isNotBlank()) {
-                    MetaKeyValueRow("路径", mcp.path, monospace = true)
+                    MetaKeyValueRow(tr("路径"), mcp.path, monospace = true)
                 }
             }
 
-            SectionCard(title = "已注册工具（${pluginTools.size}）") {
+            SectionCard(title = trf("已注册工具（{0}）", pluginTools.size)) {
                 if (pluginTools.isEmpty()) {
                     Text(
-                        text = "当前没有已加载的 ${mcp.id}.* 工具",
+                        text = trf("当前没有已加载的 {0}.* 工具", mcp.id),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -566,13 +567,13 @@ fun ManualMcpDetailSheet(
             ) {
                 if (confirmDelete) {
                     ActionPillButton(
-                        text = "取消",
+                        text = tr("取消"),
                         primary = false,
                         onClick = { confirmDelete = false },
                     )
                     Spacer(Modifier.size(8.dp))
                     ActionPillButton(
-                        text = "确认删除",
+                        text = tr("确认删除"),
                         primary = true,
                         danger = true,
                         onClick = {
@@ -582,7 +583,7 @@ fun ManualMcpDetailSheet(
                     )
                 } else {
                     ActionPillButton(
-                        text = "删除此服务",
+                        text = tr("删除此服务"),
                         primary = false,
                         danger = true,
                         onClick = { confirmDelete = true },
@@ -645,7 +646,7 @@ fun PendingPluginInstallSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "导入插件包：${manifest.name}",
+                            text = trf("导入插件包：{0}", manifest.name),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -678,13 +679,13 @@ fun PendingPluginInstallSheet(
             ) {
                 // 版本关系提示
                 val relationText = when (pending.versionRelation) {
-                    InstallVersionRelation.FRESH -> "首次安装此插件"
+                    InstallVersionRelation.FRESH -> tr("首次安装此插件")
                     InstallVersionRelation.UPGRADE ->
-                        "升级已安装插件：v${pending.existingVersion.orEmpty()} → v${manifest.version}"
+                        trf("升级已安装插件：v{0} → v{1}", pending.existingVersion.orEmpty(), manifest.version)
                     InstallVersionRelation.REINSTALL ->
-                        "当前已安装同版本 v${manifest.version}，继续将覆盖重装"
+                        trf("当前已安装同版本 v{0}，继续将覆盖重装", manifest.version)
                     InstallVersionRelation.DOWNGRADE ->
-                        "版本降级警告：当前已安装 v${pending.existingVersion.orEmpty()} 高于此包 v${manifest.version}"
+                        trf("版本降级警告：当前已安装 v{0} 高于此包 v{1}", pending.existingVersion.orEmpty(), manifest.version)
                 }
                 Column(
                     modifier = Modifier
@@ -717,7 +718,7 @@ fun PendingPluginInstallSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "允许降级安装（用旧版替换已装新版）",
+                                text = tr("允许降级安装（用旧版替换已装新版）"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
@@ -740,7 +741,7 @@ fun PendingPluginInstallSheet(
                             .padding(12.dp),
                     ) {
                         Text(
-                            text = "需内核支持：${pending.kernelSupportReason}",
+                            text = trf("需内核支持：{0}", pending.kernelSupportReason),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -748,7 +749,7 @@ fun PendingPluginInstallSheet(
                 }
 
                 // 插件说明与元信息
-                SectionCard(title = "清单摘要") {
+                SectionCard(title = tr("清单摘要")) {
                     if (manifest.description.isNotBlank()) {
                         Text(
                             text = manifest.description,
@@ -756,12 +757,12 @@ fun PendingPluginInstallSheet(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    if (manifest.author.isNotBlank()) MetaKeyValueRow("作者", manifest.author)
-                    if (manifest.homepage.isNotBlank()) MetaKeyValueRow("主页", manifest.homepage)
-                    if (manifest.endpoint.isNotBlank()) MetaKeyValueRow("端点", manifest.endpoint, monospace = true)
+                    if (manifest.author.isNotBlank()) MetaKeyValueRow(tr("作者"), manifest.author)
+                    if (manifest.homepage.isNotBlank()) MetaKeyValueRow(tr("主页"), manifest.homepage)
+                    if (manifest.endpoint.isNotBlank()) MetaKeyValueRow(tr("端点"), manifest.endpoint, monospace = true)
                     if (manifest.command.isNotBlank()) {
                         val cmd = (listOf(manifest.command) + manifest.args).joinToString(" ")
-                        MetaKeyValueRow("命令", cmd, monospace = true)
+                        MetaKeyValueRow(tr("命令"), cmd, monospace = true)
                     }
                 }
 
@@ -779,19 +780,19 @@ fun PendingPluginInstallSheet(
 
                 // 可选安装期填写密钥
                 if (secretKeys.isNotEmpty() && !pending.requiresKernelSupport) {
-                    SectionCard(title = "预填所需密钥（也可安装后在详情页填写）") {
+                    SectionCard(title = tr("预填所需密钥（也可安装后在详情页填写）")) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "声明了 ${secretKeys.size} 项环境变量密钥",
+                                text = trf("声明了 {0} 项环境变量密钥", secretKeys.size),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = if (revealSecrets) "隐藏" else "显示",
+                                text = if (revealSecrets) tr("隐藏") else tr("显示"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Clay,
                                 modifier = Modifier
@@ -818,7 +819,7 @@ fun PendingPluginInstallSheet(
                 }
 
                 if (pending.readme.isNotBlank()) {
-                    SectionCard(title = "随包说明（README.md）") {
+                    SectionCard(title = tr("随包说明（README.md）")) {
                         Text(
                             text = pending.readme.take(1_200),
                             style = MaterialTheme.typography.bodySmall,
@@ -841,18 +842,18 @@ fun PendingPluginInstallSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ActionPillButton(
-                    text = "取消",
+                    text = tr("取消"),
                     primary = false,
                     onClick = onCancel,
                 )
                 Spacer(Modifier.weight(1f))
                 val confirmLabel = when {
-                    pending.requiresKernelSupport -> "需内核支持（暂不可装）"
-                    busy -> "安装中…"
-                    pending.versionRelation == InstallVersionRelation.UPGRADE -> "确认升级"
-                    pending.versionRelation == InstallVersionRelation.REINSTALL -> "确认重装"
-                    pending.versionRelation == InstallVersionRelation.DOWNGRADE -> "确认降级安装"
-                    else -> "确认安装"
+                    pending.requiresKernelSupport -> tr("需内核支持（暂不可装）")
+                    busy -> tr("安装中…")
+                    pending.versionRelation == InstallVersionRelation.UPGRADE -> tr("确认升级")
+                    pending.versionRelation == InstallVersionRelation.REINSTALL -> tr("确认重装")
+                    pending.versionRelation == InstallVersionRelation.DOWNGRADE -> tr("确认降级安装")
+                    else -> tr("确认安装")
                 }
                 ActionPillButton(
                     text = confirmLabel,
@@ -875,11 +876,11 @@ fun PendingPluginInstallSheet(
 @Composable
 internal fun PluginTypeBadge(type: String, hasSkills: Boolean) {
     val (label, isUnsupported) = when (type) {
-        "skill" -> "纯文本技能" to false
-        "mcp" -> (if (hasSkills) "MCP + 技能" else "可执行 · stdio") to false
-        "mcp-http" -> (if (hasSkills) "HTTP + 技能" else "可执行 · HTTP") to false
-        "wasm", "http" -> "需内核支持 ($type)" to true
-        else -> type.ifBlank { "可执行" } to false
+        "skill" -> tr("纯文本技能") to false
+        "mcp" -> (if (hasSkills) tr("MCP + 技能") else tr("可执行 · stdio")) to false
+        "mcp-http" -> (if (hasSkills) tr("HTTP + 技能") else tr("可执行 · HTTP")) to false
+        "wasm", "http" -> trf("需内核支持 ({0})", type) to true
+        else -> type.ifBlank { tr("可执行") } to false
     }
     Box(
         modifier = Modifier
@@ -903,19 +904,19 @@ internal fun PluginTypeBadge(type: String, hasSkills: Boolean) {
 
 @Composable
 private fun PermissionsSectionCard(permissions: PluginPermissions) {
-    SectionCard(title = "权限声明与风险提示") {
-        val netText = if (permissions.network.isEmpty()) "未声明外部域名" else permissions.network.joinToString(", ")
-        MetaKeyValueRow("网络域名", netText, monospace = permissions.network.isNotEmpty())
-        MetaKeyValueRow("文件范围", permissions.filesystem.ifBlank { "none" }, monospace = true)
+    SectionCard(title = tr("权限声明与风险提示")) {
+        val netText = if (permissions.network.isEmpty()) tr("未声明外部域名") else permissions.network.joinToString(", ")
+        MetaKeyValueRow(tr("网络域名"), netText, monospace = permissions.network.isNotEmpty())
+        MetaKeyValueRow(tr("文件范围"), permissions.filesystem.ifBlank { "none" }, monospace = true)
         if (permissions.secrets.isNotEmpty()) {
-            MetaKeyValueRow("所需密钥", permissions.secrets.joinToString(", "), monospace = true)
+            MetaKeyValueRow(tr("所需密钥"), permissions.secrets.joinToString(", "), monospace = true)
         }
-        MetaKeyValueRow("敏感操作审批", if (permissions.requiresApproval) "声明需要审批" else "未声明")
+        MetaKeyValueRow(tr("敏感操作审批"), if (permissions.requiresApproval) tr("声明需要审批") else tr("未声明"))
         if (permissions.allowedActions.isNotEmpty()) {
-            MetaKeyValueRow("允许动作", permissions.allowedActions.joinToString(", "), monospace = true)
+            MetaKeyValueRow(tr("允许动作"), permissions.allowedActions.joinToString(", "), monospace = true)
         }
         Text(
-            text = "风险提示：阶段 1 权限清单为包作者声明式信息（用于安装前审阅），请仅安装来源可信的插件包。",
+            text = tr("风险提示：阶段 1 权限清单为包作者声明式信息（用于安装前审阅），请仅安装来源可信的插件包。"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -928,7 +929,7 @@ private fun SkillsSectionCard(
     pluginEnabled: Boolean,
     showSyncBadge: Boolean,
 ) {
-    SectionCard(title = "随包纯文本技能（${skills.size}）") {
+    SectionCard(title = trf("随包纯文本技能（{0}）", skills.size)) {
         skills.forEach { s ->
             Column(
                 modifier = Modifier
@@ -958,9 +959,9 @@ private fun SkillsSectionCard(
                     )
                     if (showSyncBadge) {
                         val syncedText = when {
-                            !pluginEnabled -> "已停用"
-                            s.syncedInWorkspace -> "当前工作区已铺"
-                            else -> "待同步"
+                            !pluginEnabled -> tr("已停用")
+                            s.syncedInWorkspace -> tr("当前工作区已铺")
+                            else -> tr("待同步")
                         }
                         Text(
                             text = syncedText,
@@ -982,7 +983,7 @@ private fun SkillsSectionCard(
                 }
                 if (s.triggers.isNotEmpty()) {
                     Text(
-                        text = "触发词：${s.triggers.joinToString("、")}",
+                        text = trf("触发词：{0}", s.triggers.joinToString("、")),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -990,7 +991,7 @@ private fun SkillsSectionCard(
             }
         }
         Text(
-            text = SKILL_BOUNDARY_NOTICE,
+            text = tr(SKILL_BOUNDARY_NOTICE),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

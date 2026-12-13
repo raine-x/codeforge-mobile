@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import com.hxy.codeforge.model.ApprovalCard
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.ClayDeep
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 人工审批卡片（HITL）。
@@ -72,14 +74,14 @@ fun ApprovalCardView(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "需要你确认",
+                text = tr("需要你确认"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 color = accent,
             )
             if (card.subagentId != null) {
                 Text(
-                    text = "· 子任务 ${card.subagentId}",
+                    text = trf("· 子任务 {0}", card.subagentId),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 6.dp),
@@ -103,7 +105,7 @@ fun ApprovalCardView(
 
         if (card.detail.isNotBlank() || card.diff != null) {
             Text(
-                text = if (showDetail) "收起详情" else "查看详情",
+                text = if (showDetail) tr("收起详情") else tr("查看详情"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
@@ -173,7 +175,7 @@ fun ApprovalCardView(
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
             ) {
-                Text(text = "拒绝", style = MaterialTheme.typography.bodyMedium)
+                Text(text = tr("拒绝"), style = MaterialTheme.typography.bodyMedium)
             }
             Button(
                 onClick = { onDecide(true) },
@@ -183,7 +185,7 @@ fun ApprovalCardView(
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Clay),
             ) {
-                Text(text = "允许", style = MaterialTheme.typography.bodyMedium)
+                Text(text = tr("允许"), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

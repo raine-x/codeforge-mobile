@@ -13,6 +13,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.hxy.codeforge.R
 import com.hxy.codeforge.model.ApprovalCard
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -40,6 +42,7 @@ class CoreService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        activeInstance = this
         ensureChannel()
         val fgType = if (Build.VERSION.SDK_INT >= 34 &&
             applicationInfo.targetSdkVersion >= 34
@@ -55,10 +58,10 @@ class CoreService : LifecycleService() {
             buildNotification(notificationTextFor(_state.value)),
             fgType,
         )
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP || appExiting.get()) {
             shuttingDown.set(true)
             lifecycleScope.launch(Dispatchers.IO) {
-                KernelProcess.destroyAndAwait()
+                KernelProcess.destroyAndAwait(this@CoreService)
                 withContext(Dispatchers.Main) {
                     ServiceCompat.stopForeground(this@CoreService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -75,33 +78,41 @@ class CoreService : LifecycleService() {
         if (intent?.action == ACTION_RESTART && !firstBootstrap) {
             lifecycleScope.launch(Dispatchers.IO) { KernelProcess.destroy() }
         }
-        return START_STICKY
+        // 主动退出或异常杀进程后不应由 AMS 自动复活，重新打开界面时会从 MainActivity 拉起
+        return START_NOT_STICKY
     }
 
     /** 划除最近任务时同步终止内核子进程（SIGTERM 触发内核落盘收敛）。 */
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         shuttingDown.set(true)
-        KernelProcess.destroyAndAwait()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        KernelProcess.destroyAndAwait(this)
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        // onDestroy 时 lifecycleScope 已取消，同步终止子进程并复位引导标记
+        // onDestroy 时先阻止后续状态推送，再移除前台状态、清理子进程并唤醒停服等待方
         shuttingDown.set(true)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
         KernelProcess.destroy()
         bootstrapped.set(false)
-        _state.value = KernelState.Starting
+        if (activeInstance === this) activeInstance = null
+        val waiter = destroyWaiter
+        destroyWaiter = null
         super.onDestroy()
+        _state.value = KernelState.Starting
+        waiter?.complete(Unit)
     }
 
     private suspend fun superviseLoop() {
         var backoff = 1_000L
         var restarts = 0
         var readyAtMs = 0L
-        while (!shuttingDown.get()) {
+        while (!shuttingDown.get() && !appExiting.get()) {
             val port = KernelProcess.startAndAwaitHandshake(this)
-            if (shuttingDown.get()) break
+            if (shuttingDown.get() || appExiting.get()) break
             if (port != null) {
                 _state.value = KernelState.Ready(port)
                 readyAtMs = System.currentTimeMillis()
@@ -114,7 +125,7 @@ class CoreService : LifecycleService() {
             }
 
             KernelProcess.exited.first { it }
-            if (shuttingDown.get()) return
+            if (shuttingDown.get() || appExiting.get()) return
 
             if (readyAtMs > 0 && System.currentTimeMillis() - readyAtMs > 60_000) {
                 restarts = 0
@@ -126,6 +137,7 @@ class CoreService : LifecycleService() {
             }
             _state.value = KernelState.Starting
             withContext(Dispatchers.IO) { Thread.sleep(backoff) }
+            if (shuttingDown.get() || appExiting.get()) return
             backoff = (backoff * 2).coerceAtMost(8_000L)
         }
     }
@@ -133,6 +145,7 @@ class CoreService : LifecycleService() {
     private fun observeState() {
         lifecycleScope.launch {
             _state.collect { st ->
+                if (shuttingDown.get() || appExiting.get()) return@collect
                 getSystemService(NotificationManager::class.java)
                     ?.notify(NOTIF_ID, buildNotification(notificationTextFor(st)))
             }
@@ -249,6 +262,11 @@ class CoreService : LifecycleService() {
 
                 val deadline = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline) {
+                    if (shuttingDown.get() || appExiting.get()) {
+                        proc.destroy()
+                        exited.value = true
+                        return null
+                    }
                     if (exited.value) return null
                     handshake.value?.let { return it }
                     Thread.sleep(100)
@@ -264,26 +282,47 @@ class CoreService : LifecycleService() {
         }
 
         fun destroy() {
-            process?.destroy()
+            val proc = process
+            val pid = proc?.let(::readProcessPid)
+            val descendants = pid?.let { findDescendantPids(it) }.orEmpty()
+            proc?.destroy()
             process = null
+            exited.value = true
+            killOtherPids(descendants)
+        }
+
+        /** 先发送 SIGTERM 让内核落盘收敛，超时未退则强杀并连带清理衍生子进程。 */
+        fun destroyAndAwait(context: android.content.Context? = null, timeoutMs: Long = 800L) {
+            val proc = process
+            val rootPid = proc?.let(::readProcessPid)
+            val descendants = rootPid?.let { findDescendantPids(it) }.orEmpty()
+            process = null
+            if (proc != null) {
+                runCatching { proc.destroy() }
+                runCatching {
+                    if (!proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        proc.destroyForcibly()
+                        proc.waitFor(300L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    }
+                }
+            }
+            val lateDescendants = rootPid?.let { findDescendantPids(it) }.orEmpty()
+            val lingering = context?.let { ctx ->
+                val prefixes = listOfNotNull(
+                    runCatching { ctx.applicationInfo.nativeLibraryDir + "/libcodeforge.so" }.getOrNull(),
+                    runCatching { ctx.filesDir.absolutePath + "/" }.getOrNull(),
+                )
+                findOwnedLingeringPids(android.os.Process.myPid(), prefixes)
+            }.orEmpty()
+            killOtherPids(descendants + lateDescendants + lingering)
             exited.value = true
         }
 
-        /** 先发送 SIGTERM 让内核落盘收敛，超时未退则强杀，避免退出应用后残留孤儿进程。 */
-        fun destroyAndAwait(timeoutMs: Long = 800L) {
-            val proc = process ?: run {
-                exited.value = true
-                return
+        private fun killOtherPids(pids: List<Int>) {
+            val self = android.os.Process.myPid()
+            pids.distinct().filter { it > 1 && it != self }.forEach { pid ->
+                runCatching { android.os.Process.killProcess(pid) }
             }
-            process = null
-            runCatching { proc.destroy() }
-            runCatching {
-                if (!proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                    proc.destroyForcibly()
-                    proc.waitFor(300L, java.util.concurrent.TimeUnit.MILLISECONDS)
-                }
-            }
-            exited.value = true
         }
 
         fun logTail(): String {
@@ -309,21 +348,65 @@ class CoreService : LifecycleService() {
         const val EXTRA_APPROVAL_ID = "com.hxy.codeforge.core.APPROVAL_ID"
         const val EXTRA_APPROVAL_ALLOWED = "com.hxy.codeforge.core.APPROVAL_ALLOWED"
 
+        fun isAppExiting(): Boolean = appExiting.get()
+
         /** 使用 startForegroundService 拉起，避免超后备重试窗口时因后台限制抛异常。 */
         fun restart(context: android.content.Context) {
+            appExiting.set(false)
             shuttingDown.set(false)
             val intent = android.content.Intent(context, CoreService::class.java)
                 .setAction(ACTION_RESTART)
             androidx.core.content.ContextCompat.startForegroundService(context, intent)
         }
 
-        /** 主动停掉内核子进程、通知与前台服务，阻止监督循环自动拉起。 */
-        fun stopNow(context: android.content.Context) {
+        /** 主动停掉内核子进程、衍生 proot 子进程与前台服务，并等待 onDestroy 完成后再返还主线程杀进程。 */
+        suspend fun stopAndAwaitDestroy(context: android.content.Context, timeoutMs: Long = 1_500L) {
+            appExiting.set(true)
             shuttingDown.set(true)
-            KernelProcess.destroyAndAwait()
+            withContext(Dispatchers.IO) {
+                KernelProcess.destroyAndAwait(context)
+            }
+            val hasActive = activeInstance != null
+            val waiter = if (hasActive) CompletableDeferred<Unit>().also { destroyWaiter = it } else null
+            withContext(Dispatchers.Main) {
+                activeInstance?.let { svc ->
+                    runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    runCatching { svc.stopSelf() }
+                }
+                runCatching { context.stopService(Intent(context, CoreService::class.java)) }
+                runCatching {
+                    context.stopService(Intent(context, com.hxy.codeforge.phone.PhoneMediaService::class.java))
+                }
+            }
+            if (waiter != null) {
+                withTimeoutOrNull(timeoutMs) { waiter.await() }
+                if (destroyWaiter === waiter) destroyWaiter = null
+            }
+            clearAllNotifications(context)
+        }
+
+        /** 非挂起方式立即请求停服与清进程。 */
+        fun stopNow(context: android.content.Context) {
+            appExiting.set(true)
+            shuttingDown.set(true)
+            KernelProcess.destroyAndAwait(context)
+            activeInstance?.let { svc ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    runCatching { svc.stopSelf() }
+                }
+            }
             runCatching { context.stopService(Intent(context, CoreService::class.java)) }
+            runCatching {
+                context.stopService(Intent(context, com.hxy.codeforge.phone.PhoneMediaService::class.java))
+            }
+            clearAllNotifications(context)
+        }
+
+        private fun clearAllNotifications(context: android.content.Context) {
             cancelAllApprovalNotifications(context)
             runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
                 context.getSystemService(NotificationManager::class.java)?.cancelAll()
             }
         }
@@ -333,6 +416,13 @@ class CoreService : LifecycleService() {
 
         private val bootstrapped = AtomicBoolean(false)
         private val shuttingDown = AtomicBoolean(false)
+        private val appExiting = AtomicBoolean(false)
+
+        @Volatile
+        private var activeInstance: CoreService? = null
+
+        @Volatile
+        private var destroyWaiter: CompletableDeferred<Unit>? = null
 
         /** 后台任务/会话完成时投递系统通知（使用 DEFAULT 独立渠道，点击回跳指定会话）。 */
         fun postDoneNotification(
@@ -472,3 +562,74 @@ private fun systemDns(service: android.app.Service): String? = runCatching {
     val props = cm.getLinkProperties(net) ?: return null
     props.dnsServers.firstOrNull { it is java.net.Inet4Address }?.hostAddress
 }.getOrNull()
+
+private fun readProcessPid(proc: Process): Int? = runCatching {
+    val viaMethod = runCatching {
+        Process::class.java.getMethod("pid").invoke(proc) as? Number
+    }.getOrNull()?.toInt()
+    if (viaMethod != null && viaMethod > 0) return@runCatching viaMethod
+    var cls: Class<*>? = proc.javaClass
+    while (cls != null) {
+        val field = runCatching { cls.getDeclaredField("pid") }.getOrNull()
+        if (field != null) {
+            field.isAccessible = true
+            val v = (field.get(proc) as? Number)?.toInt()
+            if (v != null && v > 0) return@runCatching v
+        }
+        cls = cls.superclass
+    }
+    null
+}.getOrNull()
+
+/** 扫描 `/proc/<pid>/stat`（使用 `lastIndexOf(')')` 兼容含空格与括号的进程名）并广度收集衍生子进程 PID。 */
+internal fun findDescendantPids(rootPid: Int, procDir: File = File("/proc")): List<Int> {
+    if (rootPid <= 0 || !procDir.isDirectory) return emptyList()
+    val children = HashMap<Int, MutableList<Int>>()
+    procDir.listFiles()?.forEach { entry ->
+        val pid = entry.name.toIntOrNull() ?: return@forEach
+        if (!entry.isDirectory) return@forEach
+        val stat = runCatching { File(entry, "stat").readText() }.getOrNull() ?: return@forEach
+        val rparen = stat.lastIndexOf(')')
+        if (rparen <= 0 || rparen + 2 >= stat.length) return@forEach
+        val after = stat.substring(rparen + 2).trimStart()
+        val parts = after.split(' ', limit = 3)
+        val ppid = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
+        children.getOrPut(ppid) { mutableListOf() }.add(pid)
+    }
+    val result = ArrayList<Int>()
+    val visited = HashSet<Int>()
+    val queue = ArrayDeque<Int>()
+    queue.addLast(rootPid)
+    visited.add(rootPid)
+    while (queue.isNotEmpty()) {
+        val cur = queue.removeFirst()
+        children[cur].orEmpty().forEach { child ->
+            if (visited.add(child)) {
+                result.add(child)
+                queue.addLast(child)
+            }
+        }
+    }
+    return result
+}
+
+/** 检索同 UID 且命令行前缀命中本应用私有路径的残留子进程，避免脱离父进程树的 proot/内核残留。 */
+internal fun findOwnedLingeringPids(
+    myPid: Int,
+    pathPrefixes: List<String>,
+    procDir: File = File("/proc"),
+): List<Int> {
+    if (pathPrefixes.isEmpty() || !procDir.isDirectory) return emptyList()
+    val out = ArrayList<Int>()
+    procDir.listFiles()?.forEach { entry ->
+        val pid = entry.name.toIntOrNull() ?: return@forEach
+        if (pid <= 1 || pid == myPid || !entry.isDirectory) return@forEach
+        val raw = runCatching { File(entry, "cmdline").readBytes() }.getOrNull() ?: return@forEach
+        if (raw.isEmpty()) return@forEach
+        val argv0 = String(raw, Charsets.UTF_8).substringBefore('\u0000')
+        if (argv0.isNotEmpty() && pathPrefixes.any { argv0.startsWith(it) }) {
+            out.add(pid)
+        }
+    }
+    return out
+}

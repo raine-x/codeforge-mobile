@@ -46,6 +46,8 @@ import com.hxy.codeforge.ui.theme.Clay
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 // 数据模型与纯解析
 
@@ -508,7 +510,7 @@ internal fun InteractiveUiLoadingCard(modifier: Modifier = Modifier) {
                 .background(Clay),
         )
         Text(
-            text = "正在生成交互卡片…",
+            text = tr("正在生成交互卡片…"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -616,10 +618,10 @@ internal fun InteractiveUiCard(
                     if (summary.isNotEmpty()) {
                         actions?.onPrefill?.invoke(summary)
                     } else {
-                        actions?.onToast?.invoke("请先选择或填写至少一项")
+                        actions?.onToast?.invoke(tr("请先选择或填写至少一项"))
                     }
                 }) {
-                    Text("填入输入框", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("填入输入框"), style = MaterialTheme.typography.labelLarge)
                 }
                 Button(
                     onClick = {
@@ -627,12 +629,12 @@ internal fun InteractiveUiCard(
                         if (summary.isNotEmpty()) {
                             actions?.onSend?.invoke(summary)
                         } else {
-                            actions?.onToast?.invoke("请先选择或填写至少一项")
+                            actions?.onToast?.invoke(tr("请先选择或填写至少一项"))
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Clay),
                 ) {
-                    Text("发送已选 ↗", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("发送已选 ↗"), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -665,9 +667,9 @@ private fun ChoicesBlockView(
     registerSummary(currentSummary)
 
     val modeLabel = when (block.mode) {
-        "multi" -> "多选"
-        "quiz" -> "测验"
-        else -> "单选"
+        "multi" -> tr("多选")
+        "quiz" -> tr("测验")
+        else -> tr("单选")
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -771,7 +773,7 @@ private fun ChoicesBlockView(
                     )
                     if (isQuiz && isSelected && opt.correct != null) {
                         Text(
-                            text = if (opt.correct) "✓ 正确" else "✗ 再想想",
+                            text = if (opt.correct) tr("✓ 正确") else tr("✗ 再想想"),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = borderColor,
                         )
@@ -805,7 +807,7 @@ private fun ChoicesBlockView(
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "+ 补充自定义内容",
+                        text = tr("+ 补充自定义内容"),
                         style = MaterialTheme.typography.labelMedium,
                         color = Clay,
                     )
@@ -814,7 +816,7 @@ private fun ChoicesBlockView(
                 OutlinedTextField(
                     value = customText,
                     onValueChange = { customText = it },
-                    placeholder = { Text(block.customPlaceholder) },
+                    placeholder = { Text(tr(block.customPlaceholder)) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -831,7 +833,7 @@ private fun ChoicesBlockView(
                     OutlinedButton(onClick = {
                         actions?.onSend?.invoke("关于「${chosen.label}」，请帮我进一步展开讲解")
                     }) {
-                        Text("追问解析 ↗", style = MaterialTheme.typography.labelMedium)
+                        Text(tr("追问解析 ↗"), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -858,7 +860,7 @@ private fun ChoicesBlockView(
                             },
                             enabled = hasSelection,
                         ) {
-                            Text("填入输入框", style = MaterialTheme.typography.labelLarge)
+                            Text(tr("填入输入框"), style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     Button(
@@ -877,9 +879,9 @@ private fun ChoicesBlockView(
                     ) {
                         val suffix = if (block.confirmAction == "send") " ↗" else ""
                         val labelText = if (submitted && block.confirmAction == "send") {
-                            "再次${block.confirmLabel}$suffix"
+                            trf("再次{0}{1}", tr(block.confirmLabel), suffix)
                         } else {
-                            "${block.confirmLabel}$suffix"
+                            "${tr(block.confirmLabel)}$suffix"
                         }
                         Text(labelText, style = MaterialTheme.typography.labelLarge)
                     }
@@ -1031,7 +1033,7 @@ private fun TabsBlockView(
                         onClick = { actions?.onSend?.invoke(tab.selectPayload) },
                         colors = ButtonDefaults.buttonColors(containerColor = Clay),
                     ) {
-                        Text("${tab.selectLabel} ↗", style = MaterialTheme.typography.labelMedium)
+                        Text("${tr(tab.selectLabel)} ↗", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1120,7 +1122,7 @@ private fun FormBlockView(
                         OutlinedTextField(
                             value = txt,
                             onValueChange = { values[field.id] = it },
-                            placeholder = { Text(field.placeholder.ifBlank { "请输入…" }) },
+                            placeholder = { Text(field.placeholder.ifBlank { tr("请输入…") }) },
                             minLines = 1,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth(),
@@ -1209,7 +1211,7 @@ private fun FormBlockView(
             ) {
                 if (block.submitAction != "prefill") {
                     OutlinedButton(onClick = { actions?.onPrefill?.invoke(buildFormSummary()) }) {
-                        Text("填入输入框", style = MaterialTheme.typography.labelLarge)
+                        Text(tr("填入输入框"), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 Button(
@@ -1224,7 +1226,7 @@ private fun FormBlockView(
                     colors = ButtonDefaults.buttonColors(containerColor = Clay),
                 ) {
                     val suffix = if (block.submitAction == "send") " ↗" else ""
-                    Text("${block.submitLabel}$suffix", style = MaterialTheme.typography.labelLarge)
+                    Text("${tr(block.submitLabel)}$suffix", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

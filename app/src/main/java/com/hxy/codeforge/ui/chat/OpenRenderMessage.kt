@@ -109,6 +109,7 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.SerifBody
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * OpenRender（Rust / `libopenrender.so`）驱动的消息正文渲染。
@@ -209,7 +210,7 @@ fun OpenRenderContent(
                     smoothStreaming = false,
                 )
             }
-            HtmlBlockView(html = split.html ?: activeSource, title = "网页")
+            HtmlBlockView(html = split.html ?: activeSource, title = tr("网页"))
             if (split.after.isNotBlank()) {
                 OpenRenderContent(
                     source = split.after,
@@ -235,7 +236,7 @@ fun OpenRenderContent(
                     smoothStreaming = false,
                 )
             }
-            HtmlLoadingBlock(title = "网页")
+            HtmlLoadingBlock(title = tr("网页"))
             if (split.after.isNotBlank()) {
                 OpenRenderContent(
                     source = split.after,
@@ -363,7 +364,7 @@ private fun RenderBlockView(
             "latex_block" -> MathBlock(block.math, block.text, degrade = caret)
             "audio" -> MessageAudioBlock(block.url)
             "link_preview" -> LinkPreviewCard(block)
-            "html_raw" -> HtmlBlockView(html = block.text, title = "网页")
+            "html_raw" -> HtmlBlockView(html = block.text, title = tr("网页"))
             "svg_raw" -> MessageSvgBlock(svg = block.text)
             else -> InlineSpans(
                 spans = block.spans,
@@ -549,10 +550,10 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
                 if (!block.text.contains("<html", ignoreCase = true) && looksLikeStreamingSvgStart(block.text)) {
                     SvgLoadingBlock()
                 } else {
-                    HtmlLoadingBlock(title = "网页")
+                    HtmlLoadingBlock(title = tr("网页"))
                 }
             } else if (block.text.isNotBlank()) {
-                HtmlBlockView(html = block.text, title = "网页")
+                HtmlBlockView(html = block.text, title = tr("网页"))
             } else {
                 StreamingTailBlock(block.text)
             }
@@ -1163,8 +1164,8 @@ private fun LinkPreviewCard(block: RenderBlock) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LinkChip("系统浏览器") { runCatching { uri.openUri(block.url) } }
-            LinkChip("内置浏览器") {
+            LinkChip(tr("系统浏览器")) { runCatching { uri.openUri(block.url) } }
+            LinkChip(tr("内置浏览器")) {
                 controller?.open(BrowserTarget.Url(block.title, block.url))
             }
         }
@@ -1209,11 +1210,11 @@ private fun QuoteFrame(quote: Int, content: @Composable () -> Unit) {
 @Composable
 private fun AlertFrame(block: RenderBlock, content: @Composable () -> Unit) {
     val label = when (block.alert.lowercase()) {
-        "note" -> "提示"
-        "tip" -> "技巧"
-        "important" -> "重要"
-        "warning" -> "警告"
-        "caution" -> "注意"
+        "note" -> tr("提示")
+        "tip" -> tr("技巧")
+        "important" -> tr("重要")
+        "warning" -> tr("警告")
+        "caution" -> tr("注意")
         else -> block.alert
     }
     Row(
@@ -1261,7 +1262,8 @@ private fun InlineSpans(
     val caretColor = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current.density
 
-    val rendered = remember(spans, caret, linkColor, codeFg, caretColor, density) {
+    val uiLang = com.hxy.codeforge.ui.settings.AppSettings.language.value
+    val rendered = remember(spans, caret, linkColor, codeFg, caretColor, density, uiLang) {
         val inline = linkedMapOf<String, InlineTextContent>()
         var seq = 0
         val annotated = buildAnnotatedString {
@@ -1289,7 +1291,7 @@ private fun InlineSpans(
 
                     "image" -> {
                         val id = "img${seq++}"
-                        appendInlineContent(id, span.text.ifBlank { "图片" })
+                        appendInlineContent(id, span.text.ifBlank { tr("图片") })
                         inline[id] = InlineTextContent(
                             placeholder = Placeholder(
                                 width = span.inlineWidthSp(density),
@@ -1566,7 +1568,7 @@ private fun InlineMedia(src: String, alt: String) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = alt.ifBlank { "图" },
+                text = alt.ifBlank { tr("图") },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

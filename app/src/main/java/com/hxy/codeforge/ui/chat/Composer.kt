@@ -129,6 +129,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.min
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * 悬浮输入区组件：
@@ -247,7 +248,7 @@ fun Composer(
     var pickedModel by rememberSaveable { mutableStateOf<String?>(null) }
     // 内核生效模型不在模型库时（如默认回退模型）不将其展示为已选模型，遵循 modelInLibrary 标志
     val model = pickedModel
-        ?: if (modelInLibrary) modelName.ifBlank { "未选择模型" } else "未选择模型"
+        ?: if (modelInLibrary) modelName.ifBlank { tr("未选择模型") } else tr("未选择模型")
     // 供应商真相来自当前生效模型在模型库中的归属 id（不可用 config.provider 协议族替代，见 P-045）
     var providerOverride by rememberSaveable { mutableStateOf("") }
     // 当前模型切换到库内模型时重置浏览覆盖值
@@ -347,7 +348,7 @@ fun Composer(
         if (listening) {
             cloudEngine.stop()
             transcribing = true
-            voiceNotice = "正在转写…"
+            voiceNotice = tr("正在转写…")
             return
         }
         // 上传转写期间禁止重入排队
@@ -368,9 +369,9 @@ fun Composer(
             beginListening { cloudEngine.start() }
         } else {
             voiceNotice = if (!enabledNow) {
-                "语音输入需要先在设置里启用云端语音识别"
+                tr("语音输入需要先在设置里启用云端语音识别")
             } else {
-                "请先在「设置 → 语音输入」填写云端 API Key"
+                tr("请先在「设置 → 语音输入」填写云端 API Key")
             }
             onOpenVoiceSettings()
         }
@@ -381,7 +382,7 @@ fun Composer(
             // 授权成功直接续上刚才想做的动作（引擎还没选定，重新走一遍路由）
             if (pendingVoice) toggleVoice()
         } else {
-            voiceNotice = "需要麦克风权限才能语音输入"
+            voiceNotice = tr("需要麦克风权限才能语音输入")
         }
         pendingVoice = false
     }
@@ -415,7 +416,7 @@ fun Composer(
                 attachments = attachments + path
                 voiceNotice = null
             } else {
-                voiceNotice = "附件读取失败"
+                voiceNotice = tr("附件读取失败")
             }
         }
     }
@@ -454,7 +455,7 @@ fun Composer(
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
         }.getOrNull()
         if (uri == null) {
-            voiceNotice = "相机初始化失败"
+            voiceNotice = tr("相机初始化失败")
             return
         }
         cameraUri = uri
@@ -464,7 +465,7 @@ fun Composer(
             cameraUri = null
             cameraFile = null
             runCatching { f.delete() }
-            voiceNotice = "此设备没有可用的相机应用"
+            voiceNotice = tr("此设备没有可用的相机应用")
         }
     }
 
@@ -497,23 +498,23 @@ fun Composer(
     // 内核认识的真实触发 token）+ 已加载的 MCP 插件（@名称）。
     // 不再写死 plan/goal/vuln/reverse —— 那四个只是内置插件里最常见的几个，
     // 拿它当全量候选会让「装了的技能补不出来」看起来像补全坏了。
-    val mentionCandidates = remember(skills, builtinPlugins, mcpPlugins) {
+    val mentionCandidates = remember(skills, builtinPlugins, mcpPlugins, AppSettings.language.value) {
         buildList {
             val seenTokens = HashSet<String>()
             val phoneRunning = mcpPlugins.any { it.id.equals("phone", ignoreCase = true) && it.running }
             add(
                 MentionCandidate(
                     token = "phone",
-                    title = "手机操控",
-                    description = if (phoneRunning) "MCP · 已接入 Agent 工具链" else "手机操控 · 请在设置中启用",
-                    kind = "插件",
+                    title = tr("手机操控"),
+                    description = if (phoneRunning) tr("MCP · 已接入 Agent 工具链") else tr("手机操控 · 请在设置中启用"),
+                    kind = tr("插件"),
                 ),
             )
             seenTokens.add("phone")
             skills.forEach { (slug, desc) ->
                 val token = slug.removePrefix("@")
                 if (token.isNotBlank() && seenTokens.add(token.lowercase())) {
-                    add(MentionCandidate(token, token, desc, "技能"))
+                    add(MentionCandidate(token, token, desc, tr("技能")))
                 }
             }
             builtinPlugins.forEach { (id, name, enabled) ->
@@ -524,8 +525,8 @@ fun Composer(
                             token = token,
                             // 第二项是内核下发的显示名，token 是解析后的真实触发词，两者可以不同
                             title = name.ifBlank { token },
-                            description = if (enabled) "内置插件" else "内置插件 · 已关闭",
-                            kind = "插件",
+                            description = if (enabled) tr("内置插件") else tr("内置插件 · 已关闭"),
+                            kind = tr("插件"),
                         ),
                     )
                 }
@@ -534,7 +535,7 @@ fun Composer(
             mcpPlugins.filter { it.running }.forEach { p ->
                 val token = p.id.removePrefix("@")
                 if (token.isNotBlank() && seenTokens.add(token.lowercase())) {
-                    add(MentionCandidate(token, p.name.ifBlank { token }, "MCP · 已启用", "MCP"))
+                    add(MentionCandidate(token, p.name.ifBlank { token }, tr("MCP · 已启用"), "MCP"))
                 }
             }
         }
@@ -567,7 +568,7 @@ fun Composer(
         // 运行中发送 = steer，而 steer 帧没有附件字段 —— 带附件时拒绝发送，
         // 附件留在输入框不丢（旧实现会静默把附件丢掉）。等本轮结束再发即可。
         if (running && attachments.isNotEmpty()) {
-            voiceNotice = "运行中暂不支持带附件发送，请等本轮结束后再发"
+            voiceNotice = tr("运行中暂不支持带附件发送，请等本轮结束后再发")
             return
         }
         onSend(input, attachments)
@@ -733,17 +734,17 @@ fun Composer(
                                 if (input.isEmpty()) {
                                     Text(
                                         text = when {
-                                            transcribing -> "正在转写…"
-                                            listening -> "正在聆听…"
+                                            transcribing -> tr("正在转写…")
+                                            listening -> tr("正在聆听…")
                                             // 运行中空输入：主按钮此时是「点按说话 · 长按打断」，
                                             // 手势是隐形的 —— 占位符是唯一能教会它的地方；
                                             // 已排队的转向则提醒「在等并入」，别让用户以为没发出去
                                             running -> if (steerQueued) {
-                                                "转向已排队 · 当前步骤结束后并入"
+                                                tr("转向已排队 · 当前步骤结束后并入")
                                             } else {
-                                                "点按说话 · 长按打断当前任务"
+                                                tr("点按说话 · 长按打断当前任务")
                                             }
-                                            else -> "与 CodeForge 对话…"
+                                            else -> tr("与 CodeForge 对话…")
                                         },
                                         style = inputTextStyle,
                                         color = if (listening || transcribing) {
@@ -767,7 +768,7 @@ fun Composer(
                 ) {
                     CircleIconButton(
                         glyph = Glyph.Plus,
-                        label = "添加到对话",
+                        label = tr("添加到对话"),
                         contentColor = palette.text,
                         backgroundColor = palette.chrome,
                     ) {
@@ -785,7 +786,7 @@ fun Composer(
                     Spacer(Modifier.width(6.dp))
                     ModelPill(
                         model = model,
-                        thinkingLabel = ThinkingLevel.entries[thinkingIndex].label,
+                        thinkingLabel = tr(ThinkingLevel.entries[thinkingIndex].label),
                         titleColor = palette.text,
                         subColor = palette.secondary,
                         onClick = { sheet = "model" },
@@ -849,8 +850,8 @@ fun Composer(
             exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
         ) {
             val text = when {
-                transcribing -> "正在转写…"
-                listening -> "正在聆听，再点一次麦克风结束"
+                transcribing -> tr("正在转写…")
+                listening -> tr("正在聆听，再点一次麦克风结束")
                 else -> voiceNotice.orEmpty()
             }
             Text(
@@ -975,11 +976,11 @@ private fun MainButton(
                 else -> Color.White
             }
             val desc = when (target) {
-                "listening" -> "收口，结束听写"
-                "stop" -> "停止当前任务"
-                "send" -> "发送"
-                "transcribing" -> "正在转写"
-                else -> "语音输入"
+                "listening" -> tr("收口，结束听写")
+                "stop" -> tr("停止当前任务")
+                "send" -> tr("发送")
+                "transcribing" -> tr("正在转写")
+                else -> tr("语音输入")
             }
             // 绘制块（Canvas lambda）里不能调 composable，颜色在这里先取好
             val stopColor = MaterialTheme.colorScheme.onSurface
@@ -1047,7 +1048,7 @@ private fun StopVoiceButton(
         modifier = Modifier
             .size(40.dp)
             .background(voiceBg, CircleShape)
-            .semantics { contentDescription = "语音输入；长按一秒打断当前任务" }
+            .semantics { contentDescription = tr("语音输入；长按一秒打断当前任务") }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -1222,19 +1223,19 @@ private fun EditPromptBar(canSend: Boolean, onCancel: () -> Unit, onSend: () -> 
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "正在编辑这条消息",
+                    text = tr("正在编辑这条消息"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "发送将丢弃其后的对话与文件改动",
+                    text = tr("发送将丢弃其后的对话与文件改动"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                text = "取消",
+                text = tr("取消"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -1243,7 +1244,7 @@ private fun EditPromptBar(canSend: Boolean, onCancel: () -> Unit, onSend: () -> 
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
             Text(
-                text = "发送",
+                text = tr("发送"),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
                 color = if (canSend) Clay else Clay.copy(alpha = 0.4f),
@@ -1346,7 +1347,7 @@ private fun MentionSuggestionRow(candidate: MentionCandidate, onClick: () -> Uni
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = candidate.kind,
+            text = tr(candidate.kind),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
@@ -1379,9 +1380,9 @@ private fun ShieldGlyph(color: Color, filled: Boolean) {
 }
 
 private fun permissionHint(mode: PermissionMode): String = when (mode) {
-    PermissionMode.ReadOnly -> "只看不改"
-    PermissionMode.Ask -> "改动前先问"
-    PermissionMode.Auto -> "自主执行"
+    PermissionMode.ReadOnly -> tr("只看不改")
+    PermissionMode.Ask -> tr("改动前先问")
+    PermissionMode.Auto -> tr("自主执行")
 }
 
 /**
@@ -1424,7 +1425,7 @@ private fun PermissionShield(
                 DropdownMenuItem(
                     text = {
                         Column {
-                            Text(m.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(tr(m.label), style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 text = permissionHint(m),
                                 style = MaterialTheme.typography.labelSmall,

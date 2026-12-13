@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -144,6 +145,13 @@ class HttpCoreTransport(
         ws?.close(1000, "client closing")
         ws = null
         // 保留 client 实例以便后续重连复用
+    }
+
+    override fun shutdown() {
+        disconnect()
+        scope.cancel()
+        runCatching { client.dispatcher.executorService.shutdownNow() }
+        runCatching { client.connectionPool.evictAll() }
     }
 
     override fun sendMessage(text: String, attachments: List<String>) {

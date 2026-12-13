@@ -37,6 +37,7 @@ import com.hxy.codeforge.ui.renameSession
 import com.hxy.codeforge.ui.setSessionArchived
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.undoLastWrite
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * 会话长按操作弹层：重命名 / 归档 / 删除。
@@ -70,7 +71,7 @@ fun SessionActionsSheet(
         ) {
             // 会话标题：单行省略，太长的标题不该把弹层撑开
             Text(
-                text = session.title.ifBlank { "未命名会话" },
+                text = session.title.ifBlank { tr("未命名会话") },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -89,36 +90,36 @@ fun SessionActionsSheet(
                     OutlinedTextField(
                         value = rename,
                         onValueChange = { rename = it },
-                        label = { Text("会话标题") },
+                        label = { Text(tr("会话标题")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SmallPill("保存", primary = true) {
+                        SmallPill(tr("保存"), primary = true) {
                             vm.renameSession(session.id, rename.trim())
                             onDismiss()
                         }
-                        SmallPill("取消", primary = false) {
+                        SmallPill(tr("取消"), primary = false) {
                             rename = session.title
                             renaming = false
                         }
                     }
                 }
             } else {
-                ActionRow(Glyph.Copy, "重命名") { renaming = true }
+                ActionRow(Glyph.Copy, tr("重命名")) { renaming = true }
             }
 
             // 撤销按会话分桶：只撤这个会话最近一次文件写入，不影响别的会话
-            ActionRow(Glyph.Retry, "撤销最近一次文件写入") {
+            ActionRow(Glyph.Retry, tr("撤销最近一次文件写入")) {
                 vm.undoLastWrite(session.id)
                 onDismiss()
             }
 
-            ActionRow(Glyph.Folder, "归档（从列表隐藏，可恢复）") {
+            ActionRow(Glyph.Folder, tr("归档（从列表隐藏，可恢复）")) {
                 vm.setSessionArchived(session.id, true)
                 onDismiss()
             }
-            ActionRow(Glyph.Folder, "取消归档") {
+            ActionRow(Glyph.Folder, tr("取消归档")) {
                 vm.setSessionArchived(session.id, false)
                 onDismiss()
             }
@@ -130,7 +131,7 @@ fun SessionActionsSheet(
 
             ActionRow(
                 glyph = Glyph.Close,
-                label = if (confirmDelete) "再点一次确认删除（不可恢复）" else "删除会话",
+                label = if (confirmDelete) tr("再点一次确认删除（不可恢复）") else tr("删除会话"),
                 tint = danger,
                 highlighted = confirmDelete,
             ) {

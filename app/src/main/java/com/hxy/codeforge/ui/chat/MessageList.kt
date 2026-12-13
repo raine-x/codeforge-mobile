@@ -53,6 +53,7 @@ import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.launch
+import com.hxy.codeforge.ui.common.tr
 
 /**
  * 消息列表。
@@ -147,8 +148,8 @@ fun MessageList(
             lastMessage.tools.isNotEmpty() || lastMessage.segments.isNotEmpty())
     val effectivePending = when {
         assistantHasVisibleStreaming -> ""
-        pendingStage.isNotBlank() -> pendingStage
-        running -> "正在连接模型，等待响应…"
+        pendingStage.isNotBlank() -> tr(pendingStage)
+        running -> tr("正在连接模型，等待响应…")
         else -> ""
     }
     // 跟随的触发键必须覆盖正文 + 思考 + 工具输出 + 片段数：

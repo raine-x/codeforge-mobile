@@ -43,6 +43,8 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 全屏内置浏览器。
@@ -90,7 +92,7 @@ fun BrowserOverlay(
         val w = wv ?: return
         picking = true
         w.evaluateJavascript("window.__cf && window.__cf.startPick && window.__cf.startPick();", null)
-        toast("点页面上的元素即可加入对话")
+        toast(tr("点页面上的元素即可加入对话"))
     }
 
     fun stopPick(wv: WebView?) {
@@ -101,7 +103,7 @@ fun BrowserOverlay(
     fun openExternal() {
         val url = currentUrl
         if (url.isBlank()) {
-            toast("当前页面没有可打开的地址")
+            toast(tr("当前页面没有可打开的地址"))
             return
         }
         onOpenExternal(url)
@@ -112,7 +114,7 @@ fun BrowserOverlay(
         val dir = java.io.File(context.cacheDir, "codeforge-screenshots")
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val path = BrowserWeb.captureToFile(w, dir, "page-$stamp.png")
-        toast(if (path != null) "截图已存：$path" else "截图失败")
+        toast(if (path != null) trf("截图已存：{0}", path) else tr("截图失败"))
     }
 
     fun showLayout(wv: WebView?) {
@@ -169,7 +171,7 @@ fun BrowserOverlay(
                                 as android.content.ClipboardManager
                             cm.setPrimaryClip(android.content.ClipData.newPlainText("url", u))
                         }
-                        toast("链接已复制")
+                        toast(tr("链接已复制"))
                     }
                 },
                 onSnapshot = { snapshot(webViewRef[0]) },
@@ -235,7 +237,7 @@ fun BrowserOverlay(
 
             if (picking) {
                 Text(
-                    text = "选择元素中 —— 点页面上的元素，或按返回退出",
+                    text = tr("选择元素中 —— 点页面上的元素，或按返回退出"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     modifier = Modifier
@@ -267,7 +269,7 @@ fun BrowserOverlay(
     layoutInfo?.let { info ->
         AlertDialog(
             onDismissRequest = { layoutInfo = null },
-            title = { Text("页面布局信息") },
+            title = { Text(tr("页面布局信息")) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
@@ -278,7 +280,7 @@ fun BrowserOverlay(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { layoutInfo = null }) { Text("关闭") }
+                TextButton(onClick = { layoutInfo = null }) { Text(tr("关闭")) }
             },
         )
     }
@@ -313,8 +315,8 @@ private fun BrowserTopBar(
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarIcon(Glyph.Back, "返回", onBack)
-        BarIcon(Glyph.Retry, "刷新", onRefresh)
+        BarIcon(Glyph.Back, tr("返回"), onBack)
+        BarIcon(Glyph.Retry, tr("刷新"), onRefresh)
 
         Column(
             modifier = Modifier
@@ -322,7 +324,7 @@ private fun BrowserTopBar(
                 .padding(horizontal = 6.dp),
         ) {
             Text(
-                text = title.ifBlank { "网页" },
+                text = title.ifBlank { tr("网页") },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -342,56 +344,56 @@ private fun BrowserTopBar(
         // 选择元素：鼠标指向方框
         BarIcon(
             Glyph.Inspect,
-            "选择元素",
+            tr("选择元素"),
             onPick,
             active = picking,
         )
         // 全屏：在最顶栏
-        BarIcon(Glyph.Fullscreen, "全屏", onFullscreen)
+        BarIcon(Glyph.Fullscreen, tr("全屏"), onFullscreen)
 
         Box {
-            BarIcon(Glyph.MenuDots, "更多", { onMenuOpenChange(true) })
+            BarIcon(Glyph.MenuDots, tr("更多"), { onMenuOpenChange(true) })
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { onMenuOpenChange(false) },
             ) {
                 DropdownMenuItem(
-                    text = { Text(if (picking) "停止选择元素" else "选择元素") },
+                    text = { Text(if (picking) tr("停止选择元素") else tr("选择元素")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onPick()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("全屏") },
+                    text = { Text(tr("全屏")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onFullscreen()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("用系统浏览器打开") },
+                    text = { Text(tr("用系统浏览器打开")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onExternal()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("复制链接") },
+                    text = { Text(tr("复制链接")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onCopyLink()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("页面快照（截图）") },
+                    text = { Text(tr("页面快照（截图）")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onSnapshot()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("布局信息") },
+                    text = { Text(tr("布局信息")) },
                     onClick = {
                         onMenuOpenChange(false)
                         onLayout()

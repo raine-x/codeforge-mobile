@@ -61,6 +61,8 @@ import com.hxy.codeforge.ui.updateMemory
 import com.hxy.codeforge.ui.updateRetryConfig
 import com.hxy.codeforge.ui.updateSubagentPolicy
 import kotlinx.coroutines.delay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 内核设置区：重试机制 / 上下文压缩 / 子智能体策略 / 权限 / 步数 / 通知 / 工作区。
@@ -79,7 +81,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     val usage = state.contextUsage
 
     Text(
-        text = "内核设置",
+        text = tr("内核设置"),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
     )
@@ -89,8 +91,8 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         //  - 链路没通：内核进程没起来或 WS 没连上，等自愈循环或点「重试」；
         //  - 链路通了但 /api/config 没读到：REST 那条腿在退避重试，稍等即可。
         val hint = when {
-            !state.connected -> "内核未连接 —— 等待内核就绪，或点上方横幅的「重试」"
-            else -> "已连上内核，但配置还没读到 —— 正在自动重试，稍候"
+            !state.connected -> tr("内核未连接 —— 等待内核就绪，或点上方横幅的「重试」")
+            else -> tr("已连上内核，但配置还没读到 —— 正在自动重试，稍候")
         }
         Text(
             text = hint,
@@ -102,16 +104,16 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     }
 
     Text(
-        text = "生效模型：${cfg.displayName}（provider=${cfg.provider}，Key ${if (cfg.apiKeySet) "已配置" else "未配置"}）",
+        text = trf("生效模型：{0}（provider={1}，Key {2}）", cfg.displayName, cfg.provider, if (cfg.apiKeySet) tr("已配置") else tr("未配置")),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
     )
 
     // 重试机制
-    SettingsLabel("重试机制")
+    SettingsLabel(tr("重试机制"))
     Text(
-        text = "上游限流/抖动时自动重试；间隔模式 backoff = 1×→2×→3×→6× 封顶。",
+        text = tr("上游限流/抖动时自动重试；间隔模式 backoff = 1×→2×→3×→6× 封顶。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
@@ -126,7 +128,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         OutlinedTextField(
             value = attempts,
             onValueChange = { attempts = it.filter { c -> c.isDigit() }.take(2) },
-            label = { Text("总尝试次数") },
+            label = { Text(tr("总尝试次数")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
@@ -134,7 +136,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         OutlinedTextField(
             value = intervalSec,
             onValueChange = { intervalSec = it.filter { c -> c.isDigit() }.take(3) },
-            label = { Text("基础间隔(秒)") },
+            label = { Text(tr("基础间隔(秒)")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
@@ -145,7 +147,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(top = 10.dp),
     ) {
-        listOf("backoff" to "递增间隔", "fixed" to "固定间隔").forEach { (id, label) ->
+        listOf("backoff" to tr("递增间隔"), "fixed" to tr("固定间隔")).forEach { (id, label) ->
             val selected = retryMode == id
             Box(
                 modifier = Modifier
@@ -166,7 +168,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
             }
         }
     }
-    SavePill("保存重试设置") {
+    SavePill(tr("保存重试设置")) {
         vm.updateRetryConfig(
             attempts = attempts.toIntOrNull(),
             mode = retryMode,
@@ -180,25 +182,30 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     )
 
     // 上下文压缩
-    SettingsLabel("上下文")
+    SettingsLabel(tr("上下文"))
     if (usage != null) {
         // 窗口为 0 时内核按默认预算（120000）执行压缩
         val windowText = if (usage.window > 0) {
-            "${usage.window} tokens 窗口，压缩线 ${usage.budget}"
+            trf("{0} tokens 窗口，压缩线 {1}", usage.window, usage.budget)
         } else {
-            "未声明模型窗口，内核按默认预算 ${usage.budget} 压缩"
+            trf("未声明模型窗口，内核按默认预算 {0} 压缩", usage.budget)
         }
+        val compressedText = if (usage.compressed) tr(" · 已摘要压缩") else ""
         Text(
-            text = "当前：${usage.used} tokens（占窗口 ${(usage.displayFraction * 100).toInt()}%）\n" +
-                windowText + if (usage.compressed) " · 已摘要压缩" else "",
+            text = trf(
+                "当前：{0} tokens（占窗口 {1}%）\n{2}{3}",
+                usage.used,
+                (usage.displayFraction * 100).toInt(),
+                windowText,
+                compressedText,
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
         )
         if (usage.window <= 0) {
             Text(
-                text = "到「模型服务 → 模型库」给当前模型填输入上限（ctx_in），" +
-                    "压缩线才会按真实窗口走。",
+                text = tr("到「模型服务 → 模型库」给当前模型填输入上限（ctx_in），压缩线才会按真实窗口走。"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(bottom = 8.dp),
@@ -206,7 +213,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         }
     } else {
         Text(
-            text = "占用随每轮对话更新；超过阈值内核会自动摘要压缩。",
+            text = tr("占用随每轮对话更新；超过阈值内核会自动摘要压缩。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
@@ -215,7 +222,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     var compressing by remember { mutableStateOf(false) }
     var compressFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     SavePill(
-        label = if (compressing) "正在压缩上下文…" else "立即压缩当前会话",
+        label = if (compressing) tr("正在压缩上下文…") else tr("立即压缩当前会话"),
         icon = true,
     ) {
         if (!compressing) {
@@ -243,10 +250,10 @@ fun KernelSettingsSection(vm: ChatViewModel) {
 
     // 子智能体策略
     val policy = state.subagentPolicy
-    SettingsLabel("子智能体")
+    SettingsLabel(tr("子智能体"))
     if (policy == null) {
         Text(
-            text = "策略读取中或内核不支持。",
+            text = tr("策略读取中或内核不支持。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 6.dp),
@@ -261,12 +268,12 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     )
 
     // 权限三档
-    SettingsLabel("权限")
+    SettingsLabel(tr("权限"))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
-            "readonly" to "只读",
-            "ask" to "每次询问",
-            "auto" to "自动允许",
+            "readonly" to tr("只读"),
+            "ask" to tr("每次询问"),
+            "auto" to tr("自动允许"),
         ).forEach { (id, label) ->
             val selected = cfg.permMode.equals(id, ignoreCase = true)
             Box(
@@ -300,19 +307,19 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     )
 
     // 智能体（步数上限）
-    SettingsLabel("智能体")
+    SettingsLabel(tr("智能体"))
     var maxSteps by rememberSaveable(cfg.maxSteps) {
         mutableStateOf(cfg.maxSteps.takeIf { it > 0 }?.toString() ?: "")
     }
     OutlinedTextField(
         value = maxSteps,
         onValueChange = { maxSteps = it.filter { c -> c.isDigit() }.take(4) },
-        label = { Text("单轮步数上限（max_steps）") },
+        label = { Text(tr("单轮步数上限（max_steps）")) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
     )
-    SavePill("保存智能体设置") {
+    SavePill(tr("保存智能体设置")) {
         vm.updateAgentConfig(maxSteps = maxSteps.toIntOrNull())
     }
 
@@ -322,16 +329,16 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     )
 
     // 通知 & 工作区
-    SettingsLabel("通知与工作区")
+    SettingsLabel(tr("通知与工作区"))
     var notifyOn by rememberSaveable { mutableStateOf(AppSettings.notifyEnabled.value) }
     SwitchRow(
-        title = "任务完成/审批通知",
-        subtitle = "页面在后台时，长任务结束与审批请求发系统通知（审批可在通知栏直接批准/拒绝）",
+        title = tr("任务完成/审批通知"),
+        subtitle = tr("页面在后台时，长任务结束与审批请求发系统通知（审批可在通知栏直接批准/拒绝）"),
         checked = notifyOn,
         onChange = { notifyOn = it; vm.setNotifyEnabled(it) },
     )
     Text(
-        text = "工作区：${cfg.workDir.ifBlank { "未选择（等待界面选择）" }}",
+        text = trf("工作区：{0}", cfg.workDir.ifBlank { tr("未选择（等待界面选择）") }),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp),
@@ -356,16 +363,16 @@ fun MemorySection(vm: ChatViewModel) {
 
     LaunchedEffect(Unit) { vm.loadKernelExtras() }
 
-    SettingsLabel("记忆（${state.memories.size}）")
+    SettingsLabel(trf("记忆（{0}）", state.memories.size))
     Text(
-        text = "内核按工作区隔离记忆；对话中让模型保存的条目也会出现在这里。",
+        text = tr("内核按工作区隔离记忆；对话中让模型保存的条目也会出现在这里。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp),
     )
     if (state.memories.isEmpty()) {
         Text(
-            text = "暂无记忆（对话中让模型保存，或在这里手动新增）。",
+            text = tr("暂无记忆（对话中让模型保存，或在这里手动新增）。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp),
@@ -377,7 +384,7 @@ fun MemorySection(vm: ChatViewModel) {
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(400) },
-                    label = { Text("编辑记忆内容") },
+                    label = { Text(tr("编辑记忆内容")) },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 4,
                 )
@@ -385,13 +392,13 @@ fun MemorySection(vm: ChatViewModel) {
                     modifier = Modifier.padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SavePillSmall("保存") {
+                    SavePillSmall(tr("保存")) {
                         if (draft.isNotBlank()) {
                             vm.updateMemory(id, draft.trim())
                             editingId = null
                         }
                     }
-                    SavePillSmall("取消", primary = false) { editingId = null }
+                    SavePillSmall(tr("取消"), primary = false) { editingId = null }
                 }
             }
         } else {
@@ -410,7 +417,7 @@ fun MemorySection(vm: ChatViewModel) {
                     maxLines = 3,
                 )
                 Text(
-                    text = "编辑",
+                    text = tr("编辑"),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                     modifier = Modifier
@@ -442,12 +449,12 @@ fun MemorySection(vm: ChatViewModel) {
         OutlinedTextField(
             value = memoryInput,
             onValueChange = { memoryInput = it.take(400) },
-            placeholder = { Text("新增一条记忆…") },
+            placeholder = { Text(tr("新增一条记忆…")) },
             modifier = Modifier.weight(1f),
             maxLines = 3,
         )
         Text(
-            text = "添加",
+            text = tr("添加"),
             style = MaterialTheme.typography.labelMedium,
             color = Clay,
             modifier = Modifier
@@ -477,16 +484,16 @@ fun SkillsSection(vm: ChatViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadKernelExtras() }
 
-    SettingsLabel("技能（${state.skillInfos.size}）")
+    SettingsLabel(trf("技能（{0}）", state.skillInfos.size))
     Text(
-        text = "技能由工作区的 SKILL.md 发现；输入框里键入 @ 可补全技能与内置插件。",
+        text = tr("技能由工作区的 SKILL.md 发现；输入框里键入 @ 可补全技能与内置插件。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
     )
     if (state.skillInfos.isEmpty()) {
         Text(
-            text = "暂无技能（在工作区创建 SKILL.md 后由内核发现）。",
+            text = tr("暂无技能（在工作区创建 SKILL.md 后由内核发现）。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp),
@@ -519,7 +526,7 @@ fun SkillsSection(vm: ChatViewModel) {
             }
             if (skill.triggers.isNotEmpty()) {
                 Text(
-                    text = "触发",
+                    text = tr("触发"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp, bottom = 3.dp),
@@ -533,7 +540,7 @@ fun SkillsSection(vm: ChatViewModel) {
                 }
             } else if (skill.name.isNotBlank()) {
                 Text(
-                    text = "触发：在输入框键入 @${skill.name}，或在对话中提及该技能",
+                    text = trf("触发：在输入框键入 @{0}，或在对话中提及该技能", skill.name),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                     modifier = Modifier.padding(top = 2.dp),
@@ -561,24 +568,24 @@ fun BuiltinPluginsSection(vm: ChatViewModel) {
 
     // 内核没给中文名时用这份兜底（id → 中文名）；内核给了非 id 的 name 优先用它的
     val names = mapOf(
-        "skill_creator" to "技能创建器",
-        "multi_agent" to "多智能体",
-        "plan" to "计划模式",
-        "goal_mode" to "目标模式",
-        "vulnerability_research" to "漏洞挖掘",
-        "reverse_analysis" to "逆向分析",
+        "skill_creator" to tr("技能创建器"),
+        "multi_agent" to tr("多智能体"),
+        "plan" to tr("计划模式"),
+        "goal_mode" to tr("目标模式"),
+        "vulnerability_research" to tr("漏洞挖掘"),
+        "reverse_analysis" to tr("逆向分析"),
     )
 
-    SettingsLabel("内置插件")
+    SettingsLabel(tr("内置插件"))
     Text(
-        text = "开启后可在对话中用 @id 触发，或由内核在相关任务里自动启用。",
+        text = tr("开启后可在对话中用 @id 触发，或由内核在相关任务里自动启用。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp),
     )
     if (state.builtinPluginInfos.isEmpty()) {
         Text(
-            text = "未读到列表（内核未连接或旧版内核不支持该端点）。",
+            text = tr("未读到列表（内核未连接或旧版内核不支持该端点）。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp),
@@ -600,12 +607,12 @@ fun BuiltinPluginsSection(vm: ChatViewModel) {
             val modifyOn = plugin.allowModify
             val canToggleModify = plugin.enabled
             val modifySubtitle = when {
-                !canToggleModify -> "请先开启上方的「逆向分析」总开关；默认仅支持只读分析。"
-                modifyOn -> "已开启：允许在授权样本中修改字节码/资源并重打包，操作前请保留原始备份。"
-                else -> "默认关闭（仅只读分析）。开启需先阅读并确认 ${REVERSE_MODIFY_DISCLAIMER_SECONDS} 秒免责协议。"
+                !canToggleModify -> tr("请先开启上方的「逆向分析」总开关；默认仅支持只读分析。")
+                modifyOn -> tr("已开启：允许在授权样本中修改字节码/资源并重打包，操作前请保留原始备份。")
+                else -> trf("默认关闭（仅只读分析）。开启需先阅读并确认 {0} 秒免责协议。", REVERSE_MODIFY_DISCLAIMER_SECONDS)
             }
             SwitchRow(
-                title = "允许修改与重打包",
+                title = tr("允许修改与重打包"),
                 subtitle = modifySubtitle,
                 checked = modifyOn,
                 enabled = canToggleModify,
@@ -659,7 +666,7 @@ private fun ReverseModifyDisclaimerDialog(
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Text(
-                text = "开启修改能力免责协议",
+                text = tr("开启修改能力免责协议"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -673,24 +680,24 @@ private fun ReverseModifyDisclaimerDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "「允许修改与重打包」属于高风险能力，默认关闭。请在确认前完整阅读以下条款：",
+                    text = tr("「允许修改与重打包」属于高风险能力，默认关闭。请在确认前完整阅读以下条款："),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "1. 能力范围：开启后，@reverse_analysis 可对 DEX/Smali 字节码、资源、配置或 ELF 产物执行修改、补丁、重打包与重签名调试。",
+                    text = tr("1. 能力范围：开启后，@reverse_analysis 可对 DEX/Smali 字节码、资源、配置或 ELF 产物执行修改、补丁、重打包与重签名调试。"),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "2. 授权边界：仅限用于您拥有合法著作权/所有权的应用、已获书面明确授权的安全评估目标，或合法的 CTF 与教学研究样本。",
+                    text = tr("2. 授权边界：仅限用于您拥有合法著作权/所有权的应用、已获书面明确授权的安全评估目标，或合法的 CTF 与教学研究样本。"),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "3. 严禁用途：严禁破解未授权第三方商业软件、绕过付费或许可证校验、植入持久化后门、窃取凭据或实施任何侵权、破坏性操作。",
+                    text = tr("3. 严禁用途：严禁破解未授权第三方商业软件、绕过付费或许可证校验、植入持久化后门、窃取凭据或实施任何侵权、破坏性操作。"),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "4. 责任与备份：修改与重打包可能导致程序崩溃、签名失效或数据损坏；所有合规审查、风险与法律责任由使用者本人自行承担，操作前请务必备份原始产物。",
+                    text = tr("4. 责任与备份：修改与重打包可能导致程序崩溃、签名失效或数据损坏；所有合规审查、风险与法律责任由使用者本人自行承担，操作前请务必备份原始产物。"),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -704,12 +711,12 @@ private fun ReverseModifyDisclaimerDialog(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
-                Text(if (secondsLeft > 0) "请先阅读（${secondsLeft}s）" else "我已知晓并开启")
+                Text(if (secondsLeft > 0) trf("请先阅读（{0}s）", secondsLeft) else tr("我已知晓并开启"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("取消"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     )
@@ -719,8 +726,8 @@ private fun ReverseModifyDisclaimerDialog(
 private fun builtinSubtitle(purpose: String, whenToUse: String): String {
     val parts = mutableListOf<String>()
     if (purpose.isNotBlank()) parts.add(purpose)
-    if (whenToUse.isNotBlank()) parts.add("何时用：$whenToUse")
-    return if (parts.isEmpty()) "内核未提供用途说明" else parts.joinToString("；")
+    if (whenToUse.isNotBlank()) parts.add(trf("何时用：{0}", whenToUse))
+    return if (parts.isEmpty()) tr("内核未提供用途说明") else parts.joinToString("；")
 }
 
 // MCP
@@ -753,9 +760,9 @@ fun McpPluginsSection(vm: ChatViewModel) {
     var envValues by rememberSaveable { mutableStateOf(listOf("")) }
     var formError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    SettingsLabel("MCP 服务")
+    SettingsLabel(tr("MCP 服务"))
     Text(
-        text = "外部 MCP 服务：stdio 填启动命令，远程填 Streamable HTTP 端点。启用后其工具会以「插件名.工具名」出现在对话里。",
+        text = tr("外部 MCP 服务：stdio 填启动命令，远程填 Streamable HTTP 端点。启用后其工具会以「插件名.工具名」出现在对话里。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp),
@@ -763,7 +770,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
 
     if (state.mcpPlugins.isEmpty()) {
         Text(
-            text = "（暂无 MCP 服务，点下方添加）",
+            text = tr("（暂无 MCP 服务，点下方添加）"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp),
@@ -794,7 +801,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                     // 配置开了但没跑起来：多半是启动命令不可用（npx 缺失 /
                     // 端点不可达）。不提示的话用户只会以为开关坏了。
                     Text(
-                        text = "已启用但未运行 —— 检查启动命令或端点是否可用",
+                        text = tr("已启用但未运行 —— 检查启动命令或端点是否可用"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -802,7 +809,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
             }
             // 删除：两次确认，避免误删已配好的服务
             Text(
-                text = if (pendingDelete == id) "确认删除" else "删除",
+                text = if (pendingDelete == id) tr("确认删除") else tr("删除"),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (pendingDelete == id) {
                     MaterialTheme.colorScheme.error
@@ -844,7 +851,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Text(
-                text = "+ 添加 MCP 服务",
+                text = tr("+ 添加 MCP 服务"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -857,14 +864,14 @@ fun McpPluginsSection(vm: ChatViewModel) {
             OutlinedTextField(
                 value = fName,
                 onValueChange = { fName = it },
-                label = { Text("名称（唯一，用作工具前缀）") },
+                label = { Text(tr("名称（唯一，用作工具前缀）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = fDisplay,
                 onValueChange = { fDisplay = it },
-                label = { Text("显示名（可选）") },
+                label = { Text(tr("显示名（可选）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -899,7 +906,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                 OutlinedTextField(
                     value = fEndpoint,
                     onValueChange = { fEndpoint = it },
-                    label = { Text("端点 URL（https://…）") },
+                    label = { Text(tr("端点 URL（https://…）")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -907,21 +914,21 @@ fun McpPluginsSection(vm: ChatViewModel) {
                 OutlinedTextField(
                     value = fCommand,
                     onValueChange = { fCommand = it },
-                    label = { Text("启动命令（如 npx）") },
+                    label = { Text(tr("启动命令（如 npx）")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = fArgs,
                     onValueChange = { fArgs = it },
-                    label = { Text("参数（空格分隔，如 -y @modelcontextprotocol/server-filesystem /sdcard）") },
+                    label = { Text(tr("参数（空格分隔，如 -y @modelcontextprotocol/server-filesystem /sdcard）")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             // 环境变量：一行一对键值，可增删；键为空的行提交时忽略
             Text(
-                text = "环境变量（可选，KEY 与 VALUE 都填才算一条）",
+                text = tr("环境变量（可选，KEY 与 VALUE 都填才算一条）"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
@@ -951,7 +958,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                         modifier = Modifier.weight(1.3f),
                     )
                     Text(
-                        text = "删",
+                        text = tr("删"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -979,7 +986,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
-                    text = "+ 添加变量",
+                    text = tr("+ 添加变量"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -988,7 +995,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
             OutlinedTextField(
                 value = fDesc,
                 onValueChange = { fDesc = it },
-                label = { Text("描述（可选）") },
+                label = { Text(tr("描述（可选）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1008,15 +1015,15 @@ fun McpPluginsSection(vm: ChatViewModel) {
                         .background(Clay)
                         .noRippleClickable {
                             if (fName.isBlank()) {
-                                formError = "名称不能为空（内核用作工具前缀）"
+                                formError = tr("名称不能为空（内核用作工具前缀）")
                                 return@noRippleClickable
                             }
                             if (fHttp && fEndpoint.isBlank()) {
-                                formError = "HTTP 类型需要填端点 URL"
+                                formError = tr("HTTP 类型需要填端点 URL")
                                 return@noRippleClickable
                             }
                             if (!fHttp && fCommand.isBlank()) {
-                                formError = "stdio 类型需要填启动命令"
+                                formError = tr("stdio 类型需要填启动命令")
                                 return@noRippleClickable
                             }
                             formError = null
@@ -1049,7 +1056,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                 ) {
                     Text(
-                        text = "添加",
+                        text = tr("添加"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
@@ -1065,7 +1072,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                 ) {
                     Text(
-                        text = "取消",
+                        text = tr("取消"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1205,12 +1212,12 @@ private fun SubagentPolicyEditor(policy: SubagentPolicy, onApply: (SubagentPolic
     var allowDelete by rememberSaveable(policy.allowDelete) { mutableStateOf(policy.allowDelete) }
     var allowMemory by rememberSaveable(policy.allowMemory) { mutableStateOf(policy.allowMemory) }
 
-    SwitchRow("启用子智能体", "允许主智能体并行委派探查/实现/验证任务", enabled) { enabled = it }
+    SwitchRow(tr("启用子智能体"), tr("允许主智能体并行委派探查/实现/验证任务"), enabled) { enabled = it }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
         OutlinedTextField(
             value = maxConcurrent,
             onValueChange = { maxConcurrent = it.filter { c -> c.isDigit() }.take(2) },
-            label = { Text("并发上限") },
+            label = { Text(tr("并发上限")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
@@ -1218,16 +1225,16 @@ private fun SubagentPolicyEditor(policy: SubagentPolicy, onApply: (SubagentPolic
         OutlinedTextField(
             value = maxSteps,
             onValueChange = { maxSteps = it.filter { c -> c.isDigit() }.take(5) },
-            label = { Text("步数上限") },
+            label = { Text(tr("步数上限")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
     }
-    SwitchRow("允许写文件", "子任务可直接落盘（否则只读）", allowWrite) { allowWrite = it }
-    SwitchRow("允许删文件", "", allowDelete) { allowDelete = it }
-    SwitchRow("允许写记忆", "子任务可保存用户记忆", allowMemory) { allowMemory = it }
-    SavePill("保存子智能体策略") {
+    SwitchRow(tr("允许写文件"), tr("子任务可直接落盘（否则只读）"), allowWrite) { allowWrite = it }
+    SwitchRow(tr("允许删文件"), "", allowDelete) { allowDelete = it }
+    SwitchRow(tr("允许写记忆"), tr("子任务可保存用户记忆"), allowMemory) { allowMemory = it }
+    SavePill(tr("保存子智能体策略")) {
         onApply(
             SubagentPolicy(
                 enabled = enabled,

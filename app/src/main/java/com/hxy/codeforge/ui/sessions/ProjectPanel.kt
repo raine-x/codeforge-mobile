@@ -45,6 +45,7 @@ import com.hxy.codeforge.ui.deleteProject
 import com.hxy.codeforge.ui.renameProject
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.SerifDisplay
+import com.hxy.codeforge.ui.common.tr
 
 /** 目录末段作为项目名默认值；根目录等极端情况退回整条路径。 */
 private fun dirName(path: String): String {
@@ -100,7 +101,7 @@ fun NewProjectPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "新建项目",
+                    text = tr("新建项目"),
                     style = SerifDisplay.copy(fontSize = 21.sp),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -127,7 +128,7 @@ fun NewProjectPanel(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = "项目名",
+                    text = tr("项目名"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -136,13 +137,13 @@ fun NewProjectPanel(
                     onValueChange = { name = it.take(40) },
                     singleLine = true,
                     placeholder = {
-                        Text(if (workspace.isBlank()) "留空自动命名为「新项目」" else "默认取目录名")
+                        Text(if (workspace.isBlank()) tr("留空自动命名为「新项目」") else tr("默认取目录名"))
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 Text(
-                    text = "工作区（项目目录）",
+                    text = tr("工作区（项目目录）"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -168,7 +169,7 @@ fun NewProjectPanel(
                     )
                     Text(
                         // 空路径不是「还没选」，而是一个合法选择：自动建独立工作区
-                        text = workspace.ifBlank { "不选择（自动创建独立工作区）" },
+                        text = workspace.ifBlank { tr("不选择（自动创建独立工作区）") },
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (workspace.isBlank()) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -180,14 +181,14 @@ fun NewProjectPanel(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "浏览",
+                        text = tr("浏览"),
                         style = MaterialTheme.typography.labelSmall,
                         color = Clay,
                     )
                 }
 
                 Text(
-                    text = "默认权限",
+                    text = tr("默认权限"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -204,7 +205,7 @@ fun NewProjectPanel(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
                             Text(
-                                text = mode.label,
+                                text = tr(mode.label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onPrimary
@@ -217,8 +218,7 @@ fun NewProjectPanel(
                 }
 
                 Text(
-                    text = "不选文件夹时，应用会在私有目录里自动建一个专属工作区。" +
-                        "项目按工作区分组；切换项目不会中断其它项目里正在跑的会话。",
+                    text = tr("不选文件夹时，应用会在私有目录里自动建一个专属工作区。项目按工作区分组；切换项目不会中断其它项目里正在跑的会话。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -249,7 +249,7 @@ fun NewProjectPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "创建项目",
+                    text = tr("创建项目"),
                     style = MaterialTheme.typography.labelLarge,
                     color = if (canCreate) {
                         MaterialTheme.colorScheme.onPrimary
@@ -322,30 +322,30 @@ fun ProjectActionsSheet(
                     OutlinedTextField(
                         value = rename,
                         onValueChange = { rename = it.take(40) },
-                        label = { Text("项目名") },
+                        label = { Text(tr("项目名")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SheetPill("保存", primary = true) {
+                        SheetPill(tr("保存"), primary = true) {
                             vm.renameProject(project.workspace, rename.trim())
                             onDismiss()
                         }
-                        SheetPill("取消", primary = false) {
+                        SheetPill(tr("取消"), primary = false) {
                             rename = project.name
                             renaming = false
                         }
                     }
                 }
             } else {
-                ProjectActionRow(Glyph.Copy, "重命名") { renaming = true }
+                ProjectActionRow(Glyph.Copy, tr("重命名")) { renaming = true }
             }
 
             // 归档 = 从侧栏消失（取消归档可在设置页归档管理里做；这里也留一份，
             // 免得用户点到归档后找不到回来的路）
             ProjectActionRow(
                 Glyph.Folder,
-                if (project.archived) "取消归档（恢复显示）" else "归档（从侧栏隐藏，可恢复）",
+                if (project.archived) tr("取消归档（恢复显示）") else tr("归档（从侧栏隐藏，可恢复）"),
             ) {
                 vm.archiveProject(project.workspace, !project.archived)
                 onDismiss()
@@ -358,7 +358,7 @@ fun ProjectActionsSheet(
 
             ProjectActionRow(
                 glyph = Glyph.Close,
-                label = if (confirmDelete) "再点一次确认删除（不可恢复）" else "删除项目",
+                label = if (confirmDelete) tr("再点一次确认删除（不可恢复）") else tr("删除项目"),
                 tint = danger,
                 highlighted = confirmDelete,
             ) {

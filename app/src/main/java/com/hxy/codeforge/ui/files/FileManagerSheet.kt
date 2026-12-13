@@ -85,6 +85,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 private enum class FileRootKey(val label: String) {
     CURRENT("当前工作区"),
@@ -287,9 +289,9 @@ fun FileManagerSheet(
             busy = false
             reloadSeq++
             if (imported.size == uris.size) {
-                onNotify("已导入 ${imported.size} 个文件到 ${destDir.name}", false)
+                onNotify(trf("已导入 {0} 个文件到 {1}", imported.size, destDir.name), false)
             } else {
-                onNotify("已导入 ${imported.size}/${uris.size} 个文件", imported.isEmpty())
+                onNotify(trf("已导入 {0}/{1} 个文件", imported.size, uris.size), imported.isEmpty())
             }
         }
     }
@@ -309,9 +311,9 @@ fun FileManagerSheet(
             busy = false
             reloadSeq++
             if (imported.size == uris.size) {
-                onNotify("已导入 ${imported.size} 个媒体到 ${destDir.name}", false)
+                onNotify(trf("已导入 {0} 个媒体到 {1}", imported.size, destDir.name), false)
             } else {
-                onNotify("已导入 ${imported.size}/${uris.size} 个媒体", imported.isEmpty())
+                onNotify(trf("已导入 {0}/{1} 个媒体", imported.size, uris.size), imported.isEmpty())
             }
         }
     }
@@ -378,18 +380,18 @@ fun FileManagerSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (pickerMode) "选择工作区目录" else "文件管理",
+                        text = if (pickerMode) tr("选择工作区目录") else tr("文件管理"),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     val headerSub = when {
-                        pickerMode -> "选择现有目录或新建文件夹作为项目根"
+                        pickerMode -> tr("选择现有目录或新建文件夹作为项目根")
                         selectedRoot == FileRootKey.CURRENT && sameWorkspacePath(
                             rootDirs[FileRootKey.CURRENT]?.absolutePath.orEmpty(),
                             inboxRoot.absolutePath,
-                        ) -> "${activeWorkspaceLabel.ifBlank { "应用私有空间" }}（与默认空间相同）"
+                        ) -> trf("{0}（与默认空间相同）", activeWorkspaceLabel.ifBlank { tr("应用私有空间") })
                         selectedRoot == FileRootKey.CURRENT && activeWorkspaceLabel.isNotBlank() -> activeWorkspaceLabel
-                        selectedRoot == FileRootKey.WORKSPACES -> "点击文件夹进入，或点右上⋮作为项目打开"
+                        selectedRoot == FileRootKey.WORKSPACES -> tr("点击文件夹进入，或点右上⋮作为项目打开")
                         else -> ""
                     }
                     if (headerSub.isNotBlank()) {
@@ -456,7 +458,7 @@ fun FileManagerSheet(
                         },
                     ) {
                         Text(
-                            text = key.label,
+                            text = tr(key.label),
                             style = MaterialTheme.typography.labelMedium,
                             color = when {
                                 selected -> Color.White
@@ -485,7 +487,7 @@ fun FileManagerSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "${displayedEntries.size} 项 · ${EnvKit.formatFileSize(snapshot.totalBytes)}",
+                    text = trf("{0} 项 · {1}", displayedEntries.size, EnvKit.formatFileSize(snapshot.totalBytes)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -516,7 +518,7 @@ fun FileManagerSheet(
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "搜索当前目录文件名…",
+                                text = tr("搜索当前目录文件名…"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -547,7 +549,7 @@ fun FileManagerSheet(
                     modifier = Modifier.noRippleClickable { sortMode = sortMode.next() },
                 ) {
                     Text(
-                        text = "排序:${sortMode.label}",
+                        text = trf("排序:{0}", tr(sortMode.label)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
@@ -568,42 +570,42 @@ fun FileManagerSheet(
             ) {
                 if (pickerMode) {
                     if (canActAsProject && onPickDirectory != null) {
-                        ToolChip("选定当前目录", enabled = !busy, accent = true) {
+                        ToolChip(tr("选定当前目录"), enabled = !busy, accent = true) {
                             onPickDirectory(currentDir)
                         }
                     }
-                    ToolChip("新建文件夹", enabled = !busy && currentDir != null, accent = !canActAsProject) {
+                    ToolChip(tr("新建文件夹"), enabled = !busy && currentDir != null, accent = !canActAsProject) {
                         newFolderInput = ""
                         showNewFolder = true
                     }
                 } else if (selectedRoot == FileRootKey.CACHE) {
-                    ToolChip("一键清空暂存与缓存", enabled = !busy, accent = true) {
+                    ToolChip(tr("一键清空暂存与缓存"), enabled = !busy, accent = true) {
                         showClearCacheConfirm = true
                     }
                 } else {
                     if (canActAsProject && selectedRoot != FileRootKey.CURRENT && onOpenFolderAsProject != null) {
-                        ToolChip("设为侧栏项目", enabled = !busy, accent = true) {
+                        ToolChip(tr("设为侧栏项目"), enabled = !busy, accent = true) {
                             onOpenFolderAsProject(currentDir)
                             onDismiss()
                         }
                     }
                     ToolChip(
-                        if (busy) "处理中…" else "导入文件",
+                        if (busy) tr("处理中…") else tr("导入文件"),
                         enabled = !busy && currentDir != null,
                         accent = !(canActAsProject && selectedRoot != FileRootKey.CURRENT && onOpenFolderAsProject != null),
                     ) {
                         importFilesLauncher.launch(arrayOf("*/*"))
                     }
-                    ToolChip("相册/视频", enabled = !busy && currentDir != null) {
+                    ToolChip(tr("相册/视频"), enabled = !busy && currentDir != null) {
                         importMediaLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                         )
                     }
-                    ToolChip("新建文件夹", enabled = !busy && currentDir != null) {
+                    ToolChip(tr("新建文件夹"), enabled = !busy && currentDir != null) {
                         newFolderInput = ""
                         showNewFolder = true
                     }
-                    ToolChip("打包导出", enabled = !busy && currentDir != null && selectedRoot != FileRootKey.DEVICE) {
+                    ToolChip(tr("打包导出"), enabled = !busy && currentDir != null && selectedRoot != FileRootKey.DEVICE) {
                         val target = currentDir ?: return@ToolChip
                         busy = true
                         scope.launch {
@@ -613,9 +615,9 @@ fun FileManagerSheet(
                             }
                             busy = false
                             if (out != null) {
-                                onNotify("已导出到 Download/CodeForge/${out.name}", false)
+                                onNotify(trf("已导出到 Download/CodeForge/{0}", out.name), false)
                             } else {
-                                onNotify("当前目录为空或无法写入 Download", true)
+                                onNotify(tr("当前目录为空或无法写入 Download"), true)
                             }
                         }
                     }
@@ -626,9 +628,9 @@ fun FileManagerSheet(
 
             // 目录列表
             when {
-                currentDir == null -> EmptyHint("未检测到可用存储目录")
-                snapshot.unreadable -> EmptyHint("当前目录不可读（若浏览手机存储，请在系统设置开启存储权限）")
-                displayedEntries.isEmpty() -> EmptyHint(if (query.isBlank()) "目录为空" else "没有匹配“$query”的项目")
+                currentDir == null -> EmptyHint(tr("未检测到可用存储目录"))
+                snapshot.unreadable -> EmptyHint(tr("当前目录不可读（若浏览手机存储，请在系统设置开启存储权限）"))
+                displayedEntries.isEmpty() -> EmptyHint(if (query.isBlank()) tr("目录为空") else trf("没有匹配“{0}”的项目", query))
                 else -> LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -652,7 +654,7 @@ fun FileManagerSheet(
                                 ) {
                                     GlyphIcon(Glyph.Back, 16.dp, MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        text = "返回上一级",
+                                        text = tr("返回上一级"),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -670,7 +672,7 @@ fun FileManagerSheet(
                         FileRow(
                             entry = entry,
                             projectLabel = matchedProject,
-                            pickActionLabel = if (pickerMode && entry.isDir && onPickDirectory != null) "选定" else null,
+                            pickActionLabel = if (pickerMode && entry.isDir && onPickDirectory != null) tr("选定") else null,
                             onPickAction = if (pickerMode && entry.isDir && onPickDirectory != null) {
                                 { onPickDirectory(entry.file) }
                             } else {
@@ -711,7 +713,7 @@ fun FileManagerSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (entry.isDir) "文件夹" else "${EnvKit.formatFileSize(entry.sizeBytes)} · ${formatTime(entry.lastModified)}",
+                        text = if (entry.isDir) tr("文件夹") else "${EnvKit.formatFileSize(entry.sizeBytes)} · ${formatTime(entry.lastModified)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -721,24 +723,24 @@ fun FileManagerSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (entry.isDir) {
                         if (pickerMode && onPickDirectory != null) {
-                            DialogActionRow("选定此目录作为工作区", Glyph.Check) {
+                            DialogActionRow(tr("选定此目录作为工作区"), Glyph.Check) {
                                 actionTarget = null
                                 onPickDirectory(entry.file)
                             }
                         } else if (selectedRoot != FileRootKey.CACHE && onOpenFolderAsProject != null) {
-                            DialogActionRow("在侧栏作为项目打开", Glyph.ChatBubble) {
+                            DialogActionRow(tr("在侧栏作为项目打开"), Glyph.ChatBubble) {
                                 actionTarget = null
                                 onOpenFolderAsProject(entry.file)
                                 onDismiss()
                             }
                         }
-                        DialogActionRow("打开目录", Glyph.Folder) {
+                        DialogActionRow(tr("打开目录"), Glyph.Folder) {
                             actionTarget = null
                             currentPath = entry.file.absolutePath
                             query = ""
                         }
                         if (!pickerMode && selectedRoot != FileRootKey.DEVICE) {
-                            DialogActionRow("打包导出目录到 Download", Glyph.Share) {
+                            DialogActionRow(tr("打包导出目录到 Download"), Glyph.Share) {
                                 actionTarget = null
                                 busy = true
                                 scope.launch {
@@ -748,16 +750,16 @@ fun FileManagerSheet(
                                     }
                                     busy = false
                                     if (out != null) {
-                                        onNotify("已导出到 Download/CodeForge/${out.name}", false)
+                                        onNotify(trf("已导出到 Download/CodeForge/{0}", out.name), false)
                                     } else {
-                                        onNotify("目录为空或导出失败", true)
+                                        onNotify(tr("目录为空或导出失败"), true)
                                     }
                                 }
                             }
                         }
                     } else {
                         if (canPreviewText) {
-                            DialogActionRow("查看文本内容", Glyph.CodeBrackets) {
+                            DialogActionRow(tr("查看文本内容"), Glyph.CodeBrackets) {
                                 val file = entry.file
                                 actionTarget = null
                                 scope.launch {
@@ -765,26 +767,26 @@ fun FileManagerSheet(
                                     if (loaded != null) {
                                         previewState = loaded
                                     } else {
-                                        onNotify("无法按文本读取该文件", true)
+                                        onNotify(tr("无法按文本读取该文件"), true)
                                     }
                                 }
                             }
                         }
-                        DialogActionRow("用系统应用打开 / 播放", Glyph.Share) {
+                        DialogActionRow(tr("用系统应用打开 / 播放"), Glyph.Share) {
                             actionTarget = null
                             launchMediaUri(context, entry.file.absolutePath, activeWorkspaceRoot)
                         }
-                        DialogActionRow("作为附件发送", Glyph.Plus) {
+                        DialogActionRow(tr("作为附件发送"), Glyph.Plus) {
                             actionTarget = null
                             onAttachToChat(entry.file)
                             onDismiss()
                         }
-                        DialogActionRow("引用路径到对话", Glyph.ChatBubble) {
+                        DialogActionRow(tr("引用路径到对话"), Glyph.ChatBubble) {
                             actionTarget = null
                             onQuoteToChat(relForChat)
                             onDismiss()
                         }
-                        DialogActionRow("导出到 Download/CodeForge", Glyph.ArrowDown) {
+                        DialogActionRow(tr("导出到 Download/CodeForge"), Glyph.ArrowDown) {
                             actionTarget = null
                             busy = true
                             scope.launch {
@@ -793,25 +795,25 @@ fun FileManagerSheet(
                                 }
                                 busy = false
                                 if (out != null) {
-                                    onNotify("已导出：Download/CodeForge/${out.name}", false)
+                                    onNotify(trf("已导出：Download/CodeForge/{0}", out.name), false)
                                 } else {
-                                    onNotify("导出失败，请检查公共下载目录权限", true)
+                                    onNotify(tr("导出失败，请检查公共下载目录权限"), true)
                                 }
                             }
                         }
                     }
-                    DialogActionRow("复制路径", Glyph.Copy) {
+                    DialogActionRow(tr("复制路径"), Glyph.Copy) {
                         actionTarget = null
                         copyToClipboard(context, "path", relForChat)
-                        onNotify("已复制路径：$relForChat", false)
+                        onNotify(trf("已复制路径：{0}", relForChat), false)
                     }
                     if (allowDelete) {
-                        DialogActionRow("重命名", Glyph.Edit) {
+                        DialogActionRow(tr("重命名"), Glyph.Edit) {
                             actionTarget = null
                             renameTarget = entry
                             renameInput = entry.name
                         }
-                        DialogActionRow("删除", Glyph.Close, danger = true) {
+                        DialogActionRow(tr("删除"), Glyph.Close, danger = true) {
                             actionTarget = null
                             deleteTarget = entry
                         }
@@ -819,7 +821,7 @@ fun FileManagerSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { actionTarget = null }) { Text("关闭") }
+                TextButton(onClick = { actionTarget = null }) { Text(tr("关闭")) }
             },
         )
     }
@@ -839,7 +841,7 @@ fun FileManagerSheet(
                     )
                     if (preview.truncated) {
                         Text(
-                            text = "文件超过 256 KB，仅预览前段内容",
+                            text = tr("文件超过 256 KB，仅预览前段内容"),
                             style = MaterialTheme.typography.labelSmall,
                             color = Clay,
                         )
@@ -875,11 +877,11 @@ fun FileManagerSheet(
             dismissButton = {
                 TextButton(onClick = {
                     copyToClipboard(context, preview.file.name, preview.content)
-                    onNotify("已复制文本内容", false)
-                }) { Text("复制全文") }
+                    onNotify(tr("已复制文本内容"), false)
+                }) { Text(tr("复制全文")) }
             },
             confirmButton = {
-                TextButton(onClick = { previewState = null }) { Text("关闭") }
+                TextButton(onClick = { previewState = null }) { Text(tr("关闭")) }
             },
         )
     }
@@ -889,25 +891,25 @@ fun FileManagerSheet(
         AlertDialog(
             onDismissRequest = { showNewFolder = false },
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-            title = { Text("新建文件夹") },
+            title = { Text(tr("新建文件夹")) },
             text = {
                 OutlinedTextField(
                     value = newFolderInput,
                     onValueChange = { newFolderInput = it },
                     singleLine = true,
-                    placeholder = { Text("输入文件夹名称") },
+                    placeholder = { Text(tr("输入文件夹名称")) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
             dismissButton = {
-                TextButton(onClick = { showNewFolder = false }) { Text("取消") }
+                TextButton(onClick = { showNewFolder = false }) { Text(tr("取消")) }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val parent = currentDir
                     val name = newFolderInput
                     if (parent == null || !EnvKit.isSafeEntryName(name)) {
-                        onNotify("文件夹名称不合法", true)
+                        onNotify(tr("文件夹名称不合法"), true)
                         return@TextButton
                     }
                     showNewFolder = false
@@ -915,12 +917,12 @@ fun FileManagerSheet(
                         val created = withContext(Dispatchers.IO) { EnvKit.createSubdir(parent, name) }
                         reloadSeq++
                         if (created != null) {
-                            onNotify("已创建文件夹：${created.name}", false)
+                            onNotify(trf("已创建文件夹：{0}", created.name), false)
                         } else {
-                            onNotify("创建失败，可能已存在同名文件", true)
+                            onNotify(tr("创建失败，可能已存在同名文件"), true)
                         }
                     }
-                }) { Text("创建") }
+                }) { Text(tr("创建")) }
             },
         )
     }
@@ -930,7 +932,7 @@ fun FileManagerSheet(
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-            title = { Text("重命名") },
+            title = { Text(tr("重命名")) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
@@ -940,13 +942,13 @@ fun FileManagerSheet(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("取消") }
+                TextButton(onClick = { renameTarget = null }) { Text(tr("取消")) }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val newName = renameInput
                     if (!EnvKit.isSafeEntryName(newName)) {
-                        onNotify("名称不合法（不能包含 / \\ : 等符号）", true)
+                        onNotify(tr("名称不合法（不能包含 / \\ : 等符号）"), true)
                         return@TextButton
                     }
                     renameTarget = null
@@ -954,12 +956,12 @@ fun FileManagerSheet(
                         val renamed = withContext(Dispatchers.IO) { EnvKit.renameEntry(entry.file, newName) }
                         reloadSeq++
                         if (renamed != null) {
-                            onNotify("已重命名为 ${renamed.name}", false)
+                            onNotify(trf("已重命名为 {0}", renamed.name), false)
                         } else {
-                            onNotify("重命名失败，目标可能已存在", true)
+                            onNotify(tr("重命名失败，目标可能已存在"), true)
                         }
                     }
-                }) { Text("确定") }
+                }) { Text(tr("确定")) }
             },
         )
     }
@@ -968,18 +970,18 @@ fun FileManagerSheet(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-            title = { Text("确认删除") },
+            title = { Text(tr("确认删除")) },
             text = {
                 Text(
                     if (entry.isDir) {
-                        "将永久删除文件夹“${entry.name}”及其全部内容，且不可恢复。"
+                        trf("将永久删除文件夹“{0}”及其全部内容，且不可恢复。", entry.name)
                     } else {
-                        "将永久删除文件“${entry.name}”（${EnvKit.formatFileSize(entry.sizeBytes)}），且不可恢复。"
+                        trf("将永久删除文件“{0}”（{1}），且不可恢复。", entry.name, EnvKit.formatFileSize(entry.sizeBytes))
                     },
                 )
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                TextButton(onClick = { deleteTarget = null }) { Text(tr("取消")) }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -992,12 +994,12 @@ fun FileManagerSheet(
                         }
                         reloadSeq++
                         if (ok) {
-                            onNotify("已删除 ${entry.name}", false)
+                            onNotify(trf("已删除 {0}", entry.name), false)
                         } else {
-                            onNotify("删除失败或没有权限", true)
+                            onNotify(tr("删除失败或没有权限"), true)
                         }
                     }
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("删除"), color = MaterialTheme.colorScheme.error) }
             },
         )
     }
@@ -1007,10 +1009,10 @@ fun FileManagerSheet(
         AlertDialog(
             onDismissRequest = { showClearCacheConfirm = false },
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
-            title = { Text("清空暂存与缓存") },
-            text = { Text("将清理本地待发暂存（outbox）、相机临时照片与过期日志；不会删除各项目工作区里的文件。") },
+            title = { Text(tr("清空暂存与缓存")) },
+            text = { Text(tr("将清理本地待发暂存（outbox）、相机临时照片与过期日志；不会删除各项目工作区里的文件。")) },
             dismissButton = {
-                TextButton(onClick = { showClearCacheConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showClearCacheConfirm = false }) { Text(tr("取消")) }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1024,9 +1026,9 @@ fun FileManagerSheet(
                         }
                         busy = false
                         reloadSeq++
-                        onNotify("已清理 $count 项暂存与缓存文件", false)
+                        onNotify(trf("已清理 {0} 项暂存与缓存文件", count), false)
                     }
-                }) { Text("清理", color = Clay) }
+                }) { Text(tr("清理"), color = Clay) }
             },
         )
     }
@@ -1099,9 +1101,9 @@ private fun FileRow(
                 )
                 val meta = if (entry.isDir) {
                     if (!projectLabel.isNullOrBlank()) {
-                        "项目：$projectLabel · ${formatTime(entry.lastModified)}"
+                        trf("项目：{0} · {1}", projectLabel, formatTime(entry.lastModified))
                     } else {
-                        "文件夹 · ${formatTime(entry.lastModified)}"
+                        trf("文件夹 · {0}", formatTime(entry.lastModified))
                     }
                 } else {
                     "${EnvKit.formatFileSize(entry.sizeBytes)} · ${formatTime(entry.lastModified)}"

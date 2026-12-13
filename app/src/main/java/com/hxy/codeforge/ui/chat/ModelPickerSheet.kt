@@ -75,6 +75,8 @@ import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 「选择模型」弹层 —— 四行结构 + 子页水平推入动画：
@@ -284,7 +286,7 @@ private fun SheetHeader(page: PickerPage, onClose: () -> Unit, onBack: () -> Uni
             }
         }
         Text(
-            text = page.title,
+            text = tr(page.title),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -356,8 +358,8 @@ private fun MainPage(
 ) {
     // 第 1 行：供应商
     PickerRow(
-        title = "供应商",
-        value = currentProvider.ifBlank { "未选择" },
+        title = tr("供应商"),
+        value = currentProvider.ifBlank { tr("未选择") },
         onClick = onGoProvider,
     )
 
@@ -367,7 +369,7 @@ private fun MainPage(
     // 尾部常驻「测试模型」行：点选即直连模式（不使用供应商）；选中任一真模型
     // 自动退出测试模式（Composer 侧 onModelSelect 负责关开关）
     Text(
-        text = "模型",
+        text = tr("模型"),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -391,13 +393,13 @@ private fun MainPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = g.providerName,
+                    text = if (g.providerName == "未归属供应商") tr("未归属供应商") else g.providerName,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 if (g.missingKey) {
                     Text(
-                        text = "  缺 Key",
+                        text = tr("  缺 Key"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -413,7 +415,7 @@ private fun MainPage(
         }
         if (libraryModels.isEmpty()) {
             Text(
-                text = "模型库为空。到「设置 → 模型服务」添加供应商后探测模型。",
+                text = tr("模型库为空。到「设置 → 模型服务」添加供应商后探测模型。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -425,10 +427,12 @@ private fun MainPage(
             val noKey = groups.filter { it.missingKey }.map { it.providerName }
             Text(
                 text = if (noKey.isNotEmpty()) {
-                    "${noKey.joinToString("、")}还没填 API Key —— " +
-                        "到「设置 → 模型服务 → 供应商」填上就能用；填完在下面点一个模型即可切换。"
+                    trf(
+                        "{0}还没填 API Key —— 到「设置 → 模型服务 → 供应商」填上就能用；填完在下面点一个模型即可切换。",
+                        noKey.joinToString(tr("、")),
+                    )
                 } else {
-                    "内核当前生效的模型已不在模型库中 —— 在下面点一个模型即可切换。"
+                    tr("内核当前生效的模型已不在模型库中 —— 在下面点一个模型即可切换。")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
@@ -441,8 +445,8 @@ private fun MainPage(
 
     // 第 3 行：思考强度
     PickerRow(
-        title = "思考强度",
-        value = thinking.label,
+        title = tr("思考强度"),
+        value = tr(thinking.label),
         onClick = onGoThinking,
     )
 
@@ -450,8 +454,8 @@ private fun MainPage(
 
     // 第 4 行：权限
     PickerRow(
-        title = "权限",
-        value = permissionMode.label,
+        title = tr("权限"),
+        value = tr(permissionMode.label),
         onClick = onGoPermission,
     )
 }
@@ -476,7 +480,7 @@ private fun ModelRow(option: ModelOption, selected: Boolean, onClick: () -> Unit
                 option.badge?.let {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = it,
+                        text = tr(it),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier
@@ -615,7 +619,7 @@ private fun ProviderPage(
         // 模型库里存在 provider 为空的模型时，单独给一个归类
         if (hasOrphans) {
             CheckRow(
-                title = "无供应商",
+                title = tr("无供应商"),
                 subtitle = null,
                 badge = null,
                 selected = currentProviderId == "无供应商",
@@ -624,7 +628,7 @@ private fun ProviderPage(
         }
         if (providers.isEmpty() && !hasOrphans) {
             Text(
-                text = "还没有配置供应商。到「设置 → 模型服务 → 供应商」添加，或直接选下面的模型。",
+                text = tr("还没有配置供应商。到「设置 → 模型服务 → 供应商」添加，或直接选下面的模型。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
@@ -731,7 +735,7 @@ private fun ThinkingSlider(
         fun thumbCenter(r: Float): Float = thumbR + (wPx - 2 * thumbR) * r
 
         // 档位气泡：跟随拇指，拖动中即预览最近档名（对应 .fs-tip）
-        val tipLabel = levels[nearestIndex(currentRatio)].label
+        val tipLabel = tr(levels[nearestIndex(currentRatio)].label)
         val tipW = with(density) { 64.dp.toPx() }
         Text(
             text = tipLabel,
@@ -870,7 +874,7 @@ private fun ThinkingSlider(
     ) {
         levels.forEachIndexed { i, level ->
             Text(
-                text = level.label,
+                text = tr(level.label),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (i == selectedIndex) {
                     MaterialTheme.colorScheme.onSurface
@@ -903,14 +907,14 @@ private fun PermissionPage(
     onPermissionChange: (PermissionMode) -> Unit,
 ) {
     val notes = mapOf(
-        PermissionMode.ReadOnly to "不写文件、不跑命令，只能读",
-        PermissionMode.Ask to "写入与命令都需要你确认",
-        PermissionMode.Auto to "自动执行，不再询问",
+        PermissionMode.ReadOnly to tr("不写文件、不跑命令，只能读"),
+        PermissionMode.Ask to tr("写入与命令都需要你确认"),
+        PermissionMode.Auto to tr("自动执行，不再询问"),
     )
     Column(modifier = Modifier.padding(horizontal = 12.dp)) {
         PermissionMode.entries.forEach { mode ->
             CheckRow(
-                title = mode.label,
+                title = tr(mode.label),
                 subtitle = notes[mode],
                 badge = null,
                 selected = mode == permissionMode,

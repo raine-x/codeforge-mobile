@@ -49,6 +49,8 @@ import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.SerifTitle
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 会话侧栏与抽屉布局：
@@ -132,7 +134,7 @@ fun SessionPane(
                     strokeWidth = 2.dp,
                 )
                 Text(
-                    text = "新建项目",
+                    text = tr("新建项目"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -140,9 +142,9 @@ fun SessionPane(
         }
 
         // 导航：只有「对话」是当前页；插件面板与文件管理器分别从外层打开
-        NavRow(label = "对话", glyph = Glyph.ChatBubble, active = true, onClick = null)
-        NavRow(label = "文件", glyph = Glyph.Folder, active = false, onClick = onOpenFiles)
-        NavRow(label = "插件", glyph = Glyph.Cube, active = false, onClick = onOpenMcp)
+        NavRow(label = tr("对话"), glyph = Glyph.ChatBubble, active = true, onClick = null)
+        NavRow(label = tr("文件"), glyph = Glyph.Folder, active = false, onClick = onOpenFiles)
+        NavRow(label = tr("插件"), glyph = Glyph.Cube, active = false, onClick = onOpenMcp)
 
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant,
@@ -154,7 +156,7 @@ fun SessionPane(
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text("搜索会话", style = MaterialTheme.typography.bodySmall) },
+            placeholder = { Text(tr("搜索会话"), style = MaterialTheme.typography.bodySmall) },
             textStyle = MaterialTheme.typography.bodySmall,
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,7 +172,7 @@ fun SessionPane(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "项目",
+                text = tr("项目"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -184,7 +186,7 @@ fun SessionPane(
                 )
             }
             Text(
-                text = currentWorkspaceName.ifBlank { "未选择工作区" },
+                text = currentWorkspaceName.ifBlank { tr("未选择工作区") },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (currentWorkspaceName.isBlank()) {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -197,7 +199,7 @@ fun SessionPane(
             )
             if (visible.isNotEmpty()) {
                 Text(
-                    text = if (manageMode) "完成" else "管理",
+                    text = if (manageMode) tr("完成") else tr("管理"),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                     modifier = Modifier
@@ -269,7 +271,7 @@ fun SessionPane(
             if (looseShown.isNotEmpty()) {
                 item(key = "__loose_header__") {
                     Text(
-                        text = "其他对话",
+                        text = tr("其他对话"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
@@ -301,7 +303,7 @@ fun SessionPane(
             if (shownProjects.isEmpty() && looseShown.isEmpty() && q.isEmpty()) {
                 item(key = "__empty__") {
                     Text(
-                        text = "还没有项目。点右上角「新建项目」选一个工作区开始。",
+                        text = tr("还没有项目。点右上角「新建项目」选一个工作区开始。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -555,7 +557,11 @@ private fun SessionRow(
             )
         }
         Text(
-            text = session.title.ifBlank { "未命名会话" },
+            text = when {
+                session.title == "新建会话" -> tr("新建会话")
+                session.title.isBlank() -> tr("未命名会话")
+                else -> session.title
+            },
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurface,
@@ -632,7 +638,7 @@ private fun BottomBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = if (n > 0) "删除 $n 个会话" else "选择要删除的会话",
+                    text = if (n > 0) trf("删除 {0} 个会话", n) else tr("选择要删除的会话"),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (n > 0) {
                         MaterialTheme.colorScheme.onError
@@ -666,7 +672,7 @@ private fun BottomBar(
                     strokeWidth = 2.dp,
                 )
                 Text(
-                    text = "新建对话",
+                    text = tr("新建对话"),
                     style = MaterialTheme.typography.labelMedium,
                     color = pillFg,
                 )

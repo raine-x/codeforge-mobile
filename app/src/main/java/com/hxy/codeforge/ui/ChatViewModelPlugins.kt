@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /** 添加一个 MCP 插件（stdio 或远程 HTTP），内核会增量热加载。 */
 fun ChatViewModel.addMcpPlugin(
@@ -57,7 +59,7 @@ fun ChatViewModel.addMcpPlugin(
             is KernelApi.ApiResult.Ok -> {
                 loadKernelExtras()
                 refreshConfigSummary()
-                toast("已添加 MCP：$name")
+                toast(trf("已添加 MCP：{0}", name))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -78,7 +80,7 @@ fun ChatViewModel.deleteMcpPlugin(name: String) {
             is KernelApi.ApiResult.Ok -> {
                 loadKernelExtras()
                 refreshConfigSummary()
-                toast("已删除 MCP：$name")
+                toast(trf("已删除 MCP：{0}", name))
             }
 
             is KernelApi.ApiResult.Err ->
@@ -223,7 +225,7 @@ fun ChatViewModel.confirmPluginInstall(
     val manifest = pending.manifest
     val a = api
     if (!manifest.isPureSkill && a == null) {
-        val msg = "内核未连接，暂时无法安装可执行插件"
+        val msg = tr("内核未连接，暂时无法安装可执行插件")
         toast(msg, isError = true)
         onDone(false, msg)
         return
@@ -290,10 +292,10 @@ fun ChatViewModel.confirmPluginInstall(
         loadKernelExtras()
         refreshConfigSummary()
         val actionVerb = when (pending.versionRelation) {
-            InstallVersionRelation.FRESH -> "已安装"
-            InstallVersionRelation.UPGRADE -> "已升级"
-            InstallVersionRelation.REINSTALL -> "已重新安装"
-            InstallVersionRelation.DOWNGRADE -> "已降级安装"
+            InstallVersionRelation.FRESH -> tr("已安装")
+            InstallVersionRelation.UPGRADE -> tr("已升级")
+            InstallVersionRelation.REINSTALL -> tr("已重新安装")
+            InstallVersionRelation.DOWNGRADE -> tr("已降级安装")
         }
         toast("$actionVerb：${manifest.name} v${manifest.version}")
         onDone(true, null)
@@ -335,7 +337,7 @@ fun ChatViewModel.setPluginEnabled(id: String, enabled: Boolean) {
         syncPluginSkillsEverywhere()
         loadKernelExtras()
         refreshConfigSummary()
-        toast(if (enabled) "已启用 ${target.manifest.name}" else "已停用 ${target.manifest.name}")
+        toast(if (enabled) trf("已启用 {0}", target.manifest.name) else trf("已停用 {0}", target.manifest.name))
     }
 }
 
@@ -373,7 +375,7 @@ fun ChatViewModel.uninstallPlugin(id: String) {
         syncPluginSkillsEverywhere()
         loadKernelExtras()
         refreshConfigSummary()
-        toast("已卸载插件：${target.manifest.name}")
+        toast(trf("已卸载插件：{0}", target.manifest.name))
     }
 }
 
@@ -388,13 +390,13 @@ fun ChatViewModel.savePluginSecrets(
 ) {
     val app = getApplication<android.app.Application>()
     val target = _state.value.installedPlugins.firstOrNull { it.id == id } ?: run {
-        onDone(false, "找不到插件：$id")
+        onDone(false, trf("找不到插件：{0}", id))
         return
     }
     val a = api
     if (!target.manifest.isPureSkill && a == null) {
         bannerNoKernel()
-        onDone(false, "内核未连接")
+        onDone(false, tr("内核未连接"))
         return
     }
     viewModelScope.launch {
@@ -436,7 +438,7 @@ fun ChatViewModel.savePluginSecrets(
         refreshInstalledPlugins()
         loadKernelExtras()
         refreshConfigSummary()
-        onDone(true, "密钥已保存并生效")
+        onDone(true, tr("密钥已保存并生效"))
     }
 }
 
@@ -462,7 +464,7 @@ fun ChatViewModel.setPhoneControlMasterEnabled(enabled: Boolean) {
     val app = getApplication<android.app.Application>()
     PhoneControlPrefs.setMasterEnabled(app, enabled)
     syncPhoneControlPlugin()
-    toast(if (enabled) "手机操控已开启（@phone）" else "手机操控已关闭")
+    toast(if (enabled) tr("手机操控已开启（@phone）") else tr("手机操控已关闭"))
 }
 
 /**
@@ -510,7 +512,7 @@ internal suspend fun ChatViewModel.syncPhoneControlPluginNow() {
             val endpoint = runCatching {
                 withContext(Dispatchers.IO) { PhoneToolDispatcher.startServer() }
             }.getOrElse { e ->
-                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error("MCP 服务启动失败：${e.message}")
+                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(trf("MCP 服务启动失败：{0}", e.message))
                 return@withLock
             }
 
@@ -529,16 +531,16 @@ internal suspend fun ChatViewModel.syncPhoneControlPluginNow() {
                 when (
                     val addRes = a.addMcpPlugin(
                         name = "phone",
-                        displayName = "手机操控",
+                        displayName = tr("手机操控"),
                         type = "mcp-http",
                         command = "",
                         args = emptyList(),
                         endpoint = endpoint,
-                        description = "手机屏幕观察、界面操控、应用管理、系统设置、截屏录屏录音与日程通讯 MCP",
+                        description = tr("手机屏幕观察、界面操控、应用管理、系统设置、截屏录屏录音与日程通讯 MCP"),
                     )
                 ) {
                     is KernelApi.ApiResult.Err -> {
-                        PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error("向内核注册 @phone 失败：${addRes.message}")
+                        PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(trf("向内核注册 @phone 失败：{0}", addRes.message))
                     }
                     is KernelApi.ApiResult.Ok -> Unit
                 }
@@ -556,7 +558,7 @@ internal suspend fun ChatViewModel.syncPhoneControlPluginNow() {
                     toolCount = PhoneToolRegistry.tools.size,
                 )
             } else if (latest != null && !latest.loaded) {
-                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error("内核已登记 phone 插件，等待加载或初始化失败")
+                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(tr("内核已登记 phone 插件，等待加载或初始化失败"))
             }
 
             loadKernelExtras()

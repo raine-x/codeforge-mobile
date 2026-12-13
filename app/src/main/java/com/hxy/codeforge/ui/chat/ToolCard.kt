@@ -54,6 +54,8 @@ import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.ShimmerText
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 工具调用卡片。
@@ -98,8 +100,11 @@ fun ToolCard(
             // 不再单独显示工具 ID —— read_file 是系统内部标识，对用户没有意义。
             // 执行中整行扫光，跑完变静态文字：一眼能看出「这条正在跑」。
             // 中断的调用后缀明示 —— 灰点和绿点单靠颜色区分不够直白。
-            val label = toolLabel(tool.name, tool.input) +
-                if (tool.state == ToolState.Interrupted) "（已中断）" else ""
+            val label = if (tool.state == ToolState.Interrupted) {
+                trf("{0}（已中断）", toolLabel(tool.name, tool.input))
+            } else {
+                toolLabel(tool.name, tool.input)
+            }
             if (tool.state == ToolState.Running) {
                 ShimmerText(
                     text = label,
@@ -134,7 +139,7 @@ fun ToolCard(
             // 折叠态就要露出「回放」入口：历史卡默认收起，藏在展开区里等于没有
             if (onFetchOutput != null && tool.output == null) {
                 Text(
-                    text = "回放",
+                    text = tr("回放"),
                     style = MaterialTheme.typography.labelSmall,
                     color = Clay,
                     modifier = Modifier
@@ -159,7 +164,7 @@ fun ToolCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (tool.input.isNotBlank()) {
-                    MonoSection(label = "参数", body = tool.input)
+                    MonoSection(label = tr("参数"), body = tool.input)
                 }
 
                 tool.diff?.let { diff ->
@@ -168,7 +173,7 @@ fun ToolCard(
 
                 tool.output?.let { out ->
                     MonoSection(
-                        label = if (tool.state == ToolState.Failed) "错误" else "输出",
+                        label = if (tool.state == ToolState.Failed) tr("错误") else tr("输出"),
                         body = out,
                         tint = if (tool.state == ToolState.Failed) MaterialTheme.colorScheme.error else null,
                     )
@@ -191,13 +196,13 @@ fun ToolCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Diff 全屏 · " + tool.name,
+                            text = trf("Diff 全屏 · {0}", tool.name),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = "关闭",
+                            text = tr("关闭"),
                             style = MaterialTheme.typography.labelLarge,
                             color = Clay,
                             modifier = Modifier
@@ -302,13 +307,13 @@ fun ExploreGroup(
             }
             Text(
                 text = buildString {
-                    append(if (running > 0) "正在探索 " else "已探索 ")
+                    append(if (running > 0) tr("正在探索 ") else tr("已探索 "))
                     append(tools.size)
-                    append(" 项")
+                    append(tr(" 项"))
                     if (failed > 0 && running == 0) {
                         append(" · ")
                         append(failed)
-                        append(" 项失败")
+                        append(tr(" 项失败"))
                     }
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -446,7 +451,7 @@ private fun DiffSection(diff: String, onFullscreen: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "全屏",
+                text = tr("全屏"),
                 style = MaterialTheme.typography.labelSmall,
                 color = Clay,
                 modifier = Modifier

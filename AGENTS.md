@@ -55,7 +55,7 @@ CodeForgeAPP/
 | 界面·文件 | `ui/files/` | `FileManagerSheet`（当前工作区/默认空间/全部工作区/手机存储/暂存缓存统一文件浏览、目录选择器模式、一键设为侧栏项目、搜索排序、预览/播放、导入导出、重命名与安全删除、引用与装入附件） |
 | 界面·会话 | `ui/sessions/` | `SessionPane`（项目分组/侧栏）· `ProjectPanel` · `McpSidebarPanel`（三段插件面板）· `PluginDetailSheet` · `SessionActionsSheet` |
 | 界面·设置 | `ui/settings/` | `AppSettings`（Compose 状态 + 加密 SharedPreferences）· `SettingsSheet` + `SettingsModelSection`（二级页、模型与供应商库）· `PhoneControlSettings` + `PhoneControlDialogs`（手机操控设置与黑名单/产物弹窗）· `FileTransferSection` · `StorageSection`（存储空间占用统计、缓存清理与孤立工作区管理）· `ModelEditorSection` · `KernelSettingsSection` · `EnvPackagesSection` |
-| 界面·通用 | `ui/common/` `ui/theme/` | `Responsive`（三档判定）· `Glyphs`（图标库）· `NoRipple` · `DeviceRotation`（已停用的旧内容旋转遗留实现）· `StatusBarVisibility`（主窗+弹层状态栏显隐同步）· `ToastHost` · `Theme.kt`（暖色配色/字体/`AppBackground`） |
+| 界面·通用 | `ui/common/` `ui/theme/` | `AppStrings` + `AppTranslations{Core,Chat,Settings,PhoneFiles}`（纯 Kotlin 四语词典与系统语言映射，`tr`/`trf`）· `Responsive`（三档判定）· `Glyphs`（图标库）· `NoRipple` · `DeviceRotation`（已停用的旧内容旋转遗留实现）· `StatusBarVisibility`（主窗+弹层状态栏显隐同步）· `ToastHost` · `Theme.kt`（暖色配色/字体/`AppBackground`） |
 | 界面·提示词 | `ui/CapabilityPrompt.kt` | 注入给模型的「客户端渲染能力」说明与注入标记（P-042 / P-054） |
 | 协议 | `core/` | `CoreTransport`（`CoreEvent` + 接口）· `HttpCoreTransport`（HTTP+WS 自愈重连，帧交给 `CoreFrames`）· `CoreFrames`（一种帧一个解析器的注册表，纯 org.json，可纯 JVM 单测）· `AttachmentParsers` · `EnvProbe` |
 | 服务 | `core/` | `CoreService`（specialUse 前台服务：拉起 `.so`、PORT 握手、退避重启）· `KernelApi`（REST 客户端，Cookie 同 WS）· `KernelConfig`（设置 ↔ local.yaml）· `ModelPresets`（国内外常见模型上下文规格预设与 ≥128K 默认兜底）· `EnvKit`（proot+Alpine、`$CELL` 单根、cfrun、软件包）· `StorageManager`（3 级分层目录审计、配额/过期自动清理、孤立工作区识别与安全删除）· `BuiltinSkills` · `PluginInstaller`（`.cfplugin` 校验与原子安装）· `PluginSkills`（多工作区技能同步）· `LiveTransport`（进程级 WS holder）· `ApprovalReceiver`（通知 action） |
@@ -104,7 +104,7 @@ CodeForgeAPP/
 | 工具卡片 / diff 着色 | `ui/chat/ToolCard.kt`、`ToolLabels.kt` |
 | 上下文表 / 任务清单 / 子智能体卡 | `ui/chat/StatusStrips.kt` |
 | 选择模型弹层 | `ui/chat/ModelPickerSheet.kt` |
-| 设置项（旋转/语音/外观/内核） | `AppSettings`（存储）+ `SettingsSheet`（弹层） |
+| 设置项（语言/旋转/语音/外观/内核） | `AppSettings`（存储+系统语言初始化）+ `SettingsSheet`（弹层）+ `ui/common/AppStrings.kt` & `AppTranslations*.kt` |
 | 状态栏显隐（默认隐藏） | `AppSettings.showStatusBar` + `MainActivity` + `ui/common/StatusBarVisibility.kt`（同步主窗与所有 `ModalBottomSheet` Dialog 窗） |
 | 附件选择/上传/预览 | `Composer`（stage → outbox）+ `ChatViewModel.uploadAttachments`（<20MiB 走 `/api/upload_file`，≥20MiB 或服务端拒收自动直写 `<workspace>/imports/` 并剥离 WS `attachments[]`）+ `MessageBlocks` 的 `LocalAttachmentRoot`（P-034） |
 | 手机文件导入/导出与统一管理 | `EnvKit` 文件传输/文件管理原语 + `ui/files/FileManagerSheet.kt` + `ui/settings/FileTransferSection.kt` |
@@ -487,3 +487,12 @@ Gradle 走代理必须写 `systemProp.*` 到 `~/.gradle/gradle.properties`；发
 ① `InteractiveUiBlock` 表单 `select`/`enum`/`chips`/`radio`/`dropdown` 的 `options` 常由模型输出为 `{"id","label","value"}` 对象数组：禁止直接 `JSONArray.optString`（会把对象序列化成字面 JSON 文本），须按 `parseSelectOptions` 抽取显示名并同时支持用 `id`/`value`/`label` 匹配 `default`；`Slider` 不允许硬设 `.height(32.dp)` 压扁滑块，未显式传 `min`/`max` 时按 `default` 自动外扩区间。
 ② `MessageSvgBlock`/`FullscreenSvgViewer`/`LocalAttachmentThumb` 统一走 `SvgWebCanvas`：必须在 `wv.width > 0 && wv.height > 0` 后再调 `loadDataWithBaseURL`，全状态挂 `WebViewClient` + `postVisualStateCallback` 与 `OnLayoutChangeListener`/`OnAttachStateChangeListener` 唤醒重绘，补齐 `onRelease` 销毁 `WebView`，且外层不对包裹 `WebView` 的整卡做 `clip(RoundedCornerShape)`（避免硬件 `DrawFunctor` 在 `LazyColumn` 内空白）。
 ③ 对话内联 `MessageSvgBlock` 去顶栏/去边框/透明底直出融入正文流，底色切换与源码查看收口到 `FullscreenSvgViewer`（仅交互式 SVG 保留右上角轻量全屏角标）；深色模式下对无自有底色且使用深色线条的 SVG 才垫无框 `#F7F5EF` 衬底。
+
+### P-067 · 退出杀死进程必须先 `START_NOT_STICKY` + 等待 `onDestroy` + 解除系统服务绑定并延后 `killProcess`
+① `CoreService.onStartCommand` 返回 `START_NOT_STICKY`，并在 `appExiting` / `shuttingDown` 为真时拒拉起、跳过 `observeState` 通知推送与 `MainActivity.onStart` 自动重启；直接停服必须等待 `stopForeground(STOP_FOREGROUND_REMOVE)` + `stopSelf()` + `onDestroy()` 完成，并连带清理 `KernelProcess` 衍生子进程树。
+② 开启了 `AccessibilityService`（`BIND_AUTO_CREATE`）或 `NotificationListenerService` 且与主进程同进程时，`killProcess` 会触发 `system_server` 立即重拉进程；退出须先调用 `PhoneNotificationService.requestUnbind()`（冷启再 `requestRebind`），对活跃的 `PhoneObservationService` 在设置页确认停用 `disableSelf()` 或保留。
+③ `finishAndRemoveTask()` / `appTasks` 清理后须通过进程级 `Handler(Looper.getMainLooper()).postDelayed(..., 220L)` 延后调用 `Process.killProcess(myPid())`（不要依赖随 Activity 取消的 `viewModelScope`），留出主循环让 AMS 完成任务与服务销毁提交。
+
+### P-068 · 界面多语言仅作用于 UI 展示，严禁污染协议常量、枚举定义与分类器，且 `remember` 需订阅语言态
+① **仅 UI 展示翻译**：`CapabilityPrompt.kt`（P-042）、`ChatStateFold.kt`（P-060）、`BrowserModels.kt` / `PageBridge.kt` 协议标记、`Regex`/`contains`/`removePrefix`/`when` Markdown 围栏别名（`"图片"`/`"视频"`/`"音频"`）、错误与排队分类词（`"限流"`/`"排队"`/`"不能超过"`/`"正在压缩"`）、上行 AI 提示词与表单回传摘要，以及 `"新建会话"`/`"未归属供应商"`/`"无供应商"` 哨兵比较值均不得包裹 `tr(...)`，只在界面渲染点包裹 `tr(...)` / `trf(...)`；模板带变量一律用索引占位符 `{0}`、`{1}` 以兼容英/日/韩语序倒装。
+② **枚举与常量保持纯数据 + 初始语言跟随系统**：`enum class` 构造参数与 `const val` 声明保持中文原值不引单测依赖，`AppSettings.language` 静态初值保持 `UiLanguage.ZH_CN`（保证纯 JVM 单测确定性），仅在 Android `AppSettings.init(context)` 中于 `KEY_UI_LANGUAGE` 未落盘时按系统默认 `Locale` 自动映射到中/日/韩或回落 English；凡 `remember(...)` 缓存本地化文案（问候语、`@` 候选、步骤摘要等）必须把 `AppSettings.language.value` 纳入 key。

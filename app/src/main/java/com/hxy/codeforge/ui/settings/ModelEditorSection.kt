@@ -37,6 +37,8 @@ import com.hxy.codeforge.ui.saveModel
 import com.hxy.codeforge.ui.saveModelFull
 import com.hxy.codeforge.ui.testModel
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 模型编辑表单一句话说明：把「一条模型」的全部可写字段收在一屏里。
@@ -122,17 +124,17 @@ fun ModelEditorSection(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = if (editing) "编辑模型" else "添加模型",
+            text = if (editing) tr("编辑模型") else tr("添加模型"),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 6.dp),
         )
 
         // 归属供应商
-        EditorLabel("归属供应商")
+        EditorLabel(tr("归属供应商"))
         if (providers.isEmpty()) {
             Text(
-                text = "还没有供应商 —— 先到「供应商」里加一家，模型要继承它的地址与密钥。",
+                text = tr("还没有供应商 —— 先到「供应商」里加一家，模型要继承它的地址与密钥。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(vertical = 4.dp),
@@ -195,7 +197,7 @@ fun ModelEditorSection(
                     }
                 }
             },
-            label = { Text("模型 id（上游真实 model 名，如 deepseek-chat）") },
+            label = { Text(tr("模型 id（上游真实 model 名，如 deepseek-chat）")) },
             singleLine = true,
             enabled = !editing,
             modifier = Modifier.fillMaxWidth(),
@@ -203,7 +205,7 @@ fun ModelEditorSection(
         OutlinedTextField(
             value = displayName,
             onValueChange = { displayName = it },
-            label = { Text("显示名（可选，空则与 id 相同）") },
+            label = { Text(tr("显示名（可选，空则与 id 相同）")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
@@ -215,12 +217,12 @@ fun ModelEditorSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "继承供应商的地址与密钥",
+                    text = tr("继承供应商的地址与密钥"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "关闭后可给这条模型单独指定上游地址、协议与密钥",
+                    text = tr("关闭后可给这条模型单独指定上游地址、协议与密钥"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -235,7 +237,7 @@ fun ModelEditorSection(
             OutlinedTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
-                label = { Text("Base URL（如 https://api.deepseek.com/v1）") },
+                label = { Text(tr("Base URL（如 https://api.deepseek.com/v1）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
@@ -243,7 +245,7 @@ fun ModelEditorSection(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf("openai" to "openai 兼容", "anthropic" to "anthropic").forEach { (id, label) ->
+                listOf("openai" to tr("openai 兼容"), "anthropic" to "anthropic").forEach { (id, label) ->
                     EditorChip(label, protocol == id) { protocol = id }
                 }
             }
@@ -252,12 +254,12 @@ fun ModelEditorSection(
         // 密钥
         // 继承供应商时这三项一律不提交（内核按 inherit_key 走供应商那份）；
         // 关掉继承才把本条模型自己的密钥写进去。
-        EditorLabel("密钥来源")
+        EditorLabel(tr("密钥来源"))
         Row(
             modifier = Modifier.padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("plain" to "明文密钥", "env" to "环境变量").forEach { (id, label) ->
+            listOf("plain" to tr("明文密钥"), "env" to tr("环境变量")).forEach { (id, label) ->
                 EditorChip(label, keySource == id) { keySource = id }
             }
         }
@@ -265,7 +267,7 @@ fun ModelEditorSection(
             OutlinedTextField(
                 value = keyName,
                 onValueChange = { keyName = it },
-                label = { Text("环境变量名（如 DEEPSEEK_API_KEY）") },
+                label = { Text(tr("环境变量名（如 DEEPSEEK_API_KEY）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
@@ -276,7 +278,7 @@ fun ModelEditorSection(
                 label = {
                     Text(
                         if (editing && initial.keySet) {
-                            "API Key（已配置，留空=不改）"
+                            tr("API Key（已配置，留空=不改）")
                         } else {
                             "API Key"
                         },
@@ -290,7 +292,7 @@ fun ModelEditorSection(
                 },
                 trailingIcon = {
                     Text(
-                        text = if (keyVisible) "隐藏" else "显示",
+                        text = if (keyVisible) tr("隐藏") else tr("显示"),
                         style = MaterialTheme.typography.labelMedium,
                         color = Clay,
                         modifier = Modifier
@@ -302,9 +304,9 @@ fun ModelEditorSection(
             )
             Text(
                 text = when {
-                    inherit -> "当前整条继承供应商的地址与密钥 —— 这里填的值不会提交，关掉上面的开关才保存到本模型。"
-                    initial.keySet -> "库里已有密钥：留空沿用旧值，填写则覆盖。"
-                    else -> "密钥只写进应用私有目录里的内核配置，不会上传。"
+                    inherit -> tr("当前整条继承供应商的地址与密钥 —— 这里填的值不会提交，关掉上面的开关才保存到本模型。")
+                    initial.keySet -> tr("库里已有密钥：留空沿用旧值，填写则覆盖。")
+                    else -> tr("密钥只写进应用私有目录里的内核配置，不会上传。")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -318,8 +320,8 @@ fun ModelEditorSection(
         )
 
         // 上下文
-        EditorLabel("上下文（tokens）")
-        EditorLabel("输入上限", small = true)
+        EditorLabel(tr("上下文（tokens）"))
+        EditorLabel(tr("输入上限"), small = true)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CTX_IN_PRESETS.forEach { (v, label) ->
                 EditorChip(label, ctxIn == v.toString()) {
@@ -334,12 +336,12 @@ fun ModelEditorSection(
                 ctxIn = it.filter { c -> c.isDigit() }.take(8)
                 ctxInTouched = true
             },
-            label = { Text("自定义输入上限（留空或 0 默认按至少 128K 补全）") },
+            label = { Text(tr("自定义输入上限（留空或 0 默认按至少 128K 补全）")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         )
-        EditorLabel("输出上限", small = true)
+        EditorLabel(tr("输出上限"), small = true)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CTX_OUT_PRESETS.forEach { (v, label) ->
                 EditorChip(label, ctxOut == v.toString()) {
@@ -354,7 +356,7 @@ fun ModelEditorSection(
                 ctxOut = it.filter { c -> c.isDigit() }.take(8)
                 ctxOutTouched = true
             },
-            label = { Text("自定义输出上限（0 = 未声明）") },
+            label = { Text(tr("自定义输出上限（0 = 未声明）")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -366,18 +368,18 @@ fun ModelEditorSection(
         )
 
         // 图片 / 视频三态
-        EditorLabel("图片能力")
+        EditorLabel(tr("图片能力"))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(-1 to "未声明", 1 to "支持", 0 to "不支持").forEach { (v, label) ->
+            listOf(-1 to tr("未声明"), 1 to tr("支持"), 0 to tr("不支持")).forEach { (v, label) ->
                 EditorChip(label, vision == v) {
                     vision = v
                     visionTouched = true
                 }
             }
         }
-        EditorLabel("视频能力")
+        EditorLabel(tr("视频能力"))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(-1 to "未声明", 1 to "支持", 0 to "不支持").forEach { (v, label) ->
+            listOf(-1 to tr("未声明"), 1 to tr("支持"), 0 to tr("不支持")).forEach { (v, label) ->
                 EditorChip(label, video == v) {
                     video = v
                     videoTouched = true
@@ -385,18 +387,18 @@ fun ModelEditorSection(
             }
         }
         Text(
-            text = "「未声明」= 乐观发送、被上游拒收后再记住；「不支持」= 发送前直接拦。两者不能混。",
+            text = tr("「未声明」= 乐观发送、被上游拒收后再记住；「不支持」= 发送前直接拦。两者不能混。"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
 
         // RPM
-        EditorLabel("每分钟请求上限（可选）")
+        EditorLabel(tr("每分钟请求上限（可选）"))
         OutlinedTextField(
             value = rpm,
             onValueChange = { rpm = it.filter { c -> c.isDigit() }.take(5) },
-            label = { Text("RPM（0 / 空 = 不限）") },
+            label = { Text(tr("RPM（0 / 空 = 不限）")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
@@ -418,7 +420,7 @@ fun ModelEditorSection(
         }
         testResult?.let {
             Text(
-                text = "连接测试：$it",
+                text = trf("连接测试：{0}", it),
                 style = MaterialTheme.typography.bodySmall,
                 color = Clay,
                 modifier = Modifier.padding(top = 8.dp),
@@ -426,7 +428,7 @@ fun ModelEditorSection(
         }
         testError?.let {
             Text(
-                text = "连接测试失败：$it",
+                text = trf("连接测试失败：{0}", it),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 8.dp),
@@ -441,16 +443,16 @@ fun ModelEditorSection(
         ) {
             EditorPill(
                 label = when {
-                    saving -> "保存中…"
-                    editing -> "保存修改"
-                    else -> "保存"
+                    saving -> tr("保存中…")
+                    editing -> tr("保存修改")
+                    else -> tr("保存")
                 },
                 primary = true,
             ) {
                 if (saving) return@EditorPill
                 val id = modelId.trim()
                 if (id.isEmpty()) {
-                    formError = "模型 id 不能为空"
+                    formError = tr("模型 id 不能为空")
                     return@EditorPill
                 }
                 val visionArg = when (vision) {
@@ -489,14 +491,14 @@ fun ModelEditorSection(
                 ) { ok, message ->
                     saving = false
                     // 失败不跳表单：让用户在表单内看到原因、改完再存
-                    if (!ok) saveError = message?.ifBlank { "模型保存失败" } ?: "模型保存失败"
+                    if (!ok) saveError = message?.ifBlank { tr("模型保存失败") } ?: tr("模型保存失败")
                     onSaved(ok)
                 }
             }
-            EditorPill(label = "重置", primary = false) { resetForm() }
+            EditorPill(label = tr("重置"), primary = false) { resetForm() }
             if (editing) {
                 EditorPill(
-                    label = if (testing) "测试中…" else "测试连接",
+                    label = if (testing) tr("测试中…") else tr("测试连接"),
                     primary = false,
                 ) {
                     if (testing) return@EditorPill
@@ -511,14 +513,14 @@ fun ModelEditorSection(
                 }
             } else {
                 Text(
-                    text = "先保存再测试",
+                    text = tr("先保存再测试"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         Row(modifier = Modifier.padding(top = 8.dp)) {
-            EditorPill(label = "取消", primary = false) { onCancel() }
+            EditorPill(label = tr("取消"), primary = false) { onCancel() }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -578,13 +580,13 @@ fun ModelDiscoverPanel(
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "获取模型列表",
+                text = tr("获取模型列表"),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "关闭",
+                text = tr("关闭"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Clay,
                 modifier = Modifier
@@ -593,9 +595,9 @@ fun ModelDiscoverPanel(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
+        val discoveredSummary = trf("共 {0} 个，已添加 {1} 个", discovered.size, discovered.size - missing.size)
         Text(
-            text = "共 ${discovered.size} 个，已添加 ${discovered.size - missing.size} 个" +
-                (notice?.let { " · $it" } ?: ""),
+            text = notice?.let { "$discoveredSummary · $it" } ?: discoveredSummary,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
@@ -617,7 +619,7 @@ fun ModelDiscoverPanel(
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                label = { Text("筛选（按 id 包含匹配）") },
+                label = { Text(tr("筛选（按 id 包含匹配）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -639,14 +641,14 @@ fun ModelDiscoverPanel(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = if (added) "已添加" else "添加",
+                            text = if (added) tr("已添加") else tr("添加"),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (added) MaterialTheme.colorScheme.onSurfaceVariant else Clay,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .noRippleClickable(enabled = !added) {
                                     vm.saveModel(id, id, providerId)
-                                    notice = "已提交 $id"
+                                    notice = trf("已提交 {0}", id)
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
@@ -655,7 +657,7 @@ fun ModelDiscoverPanel(
                 }
                 if (shown.isEmpty()) {
                     Text(
-                        text = "没有匹配的模型",
+                        text = tr("没有匹配的模型"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 6.dp),
@@ -663,12 +665,12 @@ fun ModelDiscoverPanel(
                 }
             }
             Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorPill(label = "批量添加（${missing.size}）", primary = true) {
+                EditorPill(label = trf("批量添加（{0}）", missing.size), primary = true) {
                     if (missing.isEmpty()) {
-                        notice = "全部已在库中"
+                        notice = tr("全部已在库中")
                     } else {
                         missing.forEach { id -> vm.saveModel(id, id, providerId) }
-                        notice = "已提交 ${missing.size} 个，稍后会自动刷新"
+                        notice = trf("已提交 {0} 个，稍后会自动刷新", missing.size)
                     }
                 }
             }

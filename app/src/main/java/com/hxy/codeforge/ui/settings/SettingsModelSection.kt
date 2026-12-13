@@ -88,6 +88,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 
 internal fun modelSubRank(sub: String?): Int = when (sub) {
@@ -184,11 +186,11 @@ internal fun ModelSection(
             when (currentSub) {
             // 主入口
             null -> {
-                SectionTitle("供应商与模型")
-                SubPageEntry("模型库", "${state.libraryModels.size} 个") { onNavigateSub("library", null) }
-                SubPageEntry("供应商", "${state.providerDetails.size} 个") { onNavigateSub("providers", null) }
-                SubPageEntry("添加模型", "") { openModelEditor(null, "") }
-                SubPageEntry("添加供应商", "") {
+                SectionTitle(tr("供应商与模型"))
+                SubPageEntry(tr("模型库"), trf("{0} 个", state.libraryModels.size)) { onNavigateSub("library", null) }
+                SubPageEntry(tr("供应商"), trf("{0} 个", state.providerDetails.size)) { onNavigateSub("providers", null) }
+                SubPageEntry(tr("添加模型"), "") { openModelEditor(null, "") }
+                SubPageEntry(tr("添加供应商"), "") {
                     resetProviderForm()
                     onNavigateSub("providerEdit", sub)
                 }
@@ -199,16 +201,16 @@ internal fun ModelSection(
                 BackRow { onNavigateSub(null, null) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "模型库（${state.libraryModels.size}）",
+                        text = trf("模型库（{0}）", state.libraryModels.size),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    SmallPill("+ 添加模型") { openModelEditor(null, "") }
+                    SmallPill(tr("+ 添加模型")) { openModelEditor(null, "") }
                 }
                 if (state.libraryModels.isEmpty()) {
                     Text(
-                        text = "（空。到「供应商」里点「获取模型列表」，或直接添加模型）",
+                        text = tr("（空。到「供应商」里点「获取模型列表」，或直接添加模型）"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 10.dp),
@@ -220,7 +222,7 @@ internal fun ModelSection(
                     .sortedBy { (provider, _) -> if (provider.isBlank()) 1 else 0 }
                 groups.forEach { (provider, models) ->
                     Text(
-                        text = providerNames[provider] ?: if (provider.isBlank()) "未归属供应商" else provider,
+                        text = providerNames[provider] ?: if (provider.isBlank()) tr("未归属供应商") else provider,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = Clay,
@@ -255,10 +257,10 @@ internal fun ModelSection(
             // 供应商（左列表 + 右详情）
             "providers" -> {
                 BackRow { onNavigateSub(null, null) }
-                SectionTitle("供应商")
+                SectionTitle(tr("供应商"))
                 if (state.providerDetails.isEmpty()) {
                     Text(
-                        text = "（暂无供应商，点下方添加）",
+                        text = tr("（暂无供应商，点下方添加）"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),
@@ -303,7 +305,7 @@ internal fun ModelSection(
                             val p = state.providerDetails.firstOrNull { it.id == selectedProvider }
                             if (p == null) {
                                 Text(
-                                    text = "点左侧选择供应商",
+                                    text = tr("点左侧选择供应商"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 10.dp),
@@ -321,13 +323,14 @@ internal fun ModelSection(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "${p.protocol} · ${p.baseUrl.ifBlank { "（未填地址）" }}",
+                                    text = "${p.protocol} · ${p.baseUrl.ifBlank { tr("（未填地址）") }}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                val keyInfo = if (p.keyName.isNotBlank()) "${p.keySource} / ${p.keyName}" else p.keySource
+                                val disabledTag = if (p.disabled) tr(" · 已停用") else ""
                                 Text(
-                                    text = "密钥：${p.keySource}${if (p.keyName.isNotBlank()) " / ${p.keyName}" else ""}" +
-                                        if (p.disabled) " · 已停用" else "",
+                                    text = trf("密钥：{0}{1}", keyInfo, disabledTag),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -335,7 +338,7 @@ internal fun ModelSection(
                                     modifier = Modifier.padding(top = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    SmallPill("编辑") {
+                                    SmallPill(tr("编辑")) {
                                         fId = p.id
                                         fName = p.name
                                         fUrl = p.baseUrl
@@ -344,7 +347,7 @@ internal fun ModelSection(
                                         fKeyTouched = false
                                         onNavigateSub("providerEdit", sub)
                                     }
-                                    SmallPill(if (discovering == p.id) "探测中…" else "获取模型列表") {
+                                    SmallPill(if (discovering == p.id) tr("探测中…") else tr("获取模型列表")) {
                                         if (discovering == null) {
                                             discovering = p.id
                                             discoverError = null
@@ -359,7 +362,7 @@ internal fun ModelSection(
                                         }
                                     }
                                     SmallPill(
-                                        if (pendingProviderDelete == p.id) "确认删除" else "删除",
+                                        if (pendingProviderDelete == p.id) tr("确认删除") else tr("删除"),
                                         danger = pendingProviderDelete == p.id,
                                     ) {
                                         if (pendingProviderDelete == p.id) {
@@ -379,16 +382,16 @@ internal fun ModelSection(
                                 val models = state.libraryModels.filter { it.provider == p.id }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "该供应商的模型（${models.size}）",
+                                        text = trf("该供应商的模型（{0}）", models.size),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    SmallPill("+ 添加") { openModelEditor(null, p.id) }
+                                    SmallPill(tr("+ 添加")) { openModelEditor(null, p.id) }
                                 }
                                 if (models.isEmpty()) {
                                     Text(
-                                        text = "（还没有模型）",
+                                        text = tr("（还没有模型）"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(vertical = 4.dp),
@@ -414,7 +417,7 @@ internal fun ModelSection(
                                             )
                                         }
                                         Text(
-                                            text = "编辑",
+                                            text = tr("编辑"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Clay,
                                             modifier = Modifier
@@ -439,8 +442,7 @@ internal fun ModelSection(
                     // 否则用户看到的是「探测失败」，完全不知道是拿错了密钥。
                     if (discoverKeyFromActive) {
                         Text(
-                            text = "⚠ 该供应商没有自己的密钥，这次探测用的是**当前生效模型**的密钥。" +
-                                "请先给该供应商配置密钥，否则探测结果与该供应商的真实配置无关。",
+                            text = tr("⚠ 该供应商没有自己的密钥，这次探测用的是**当前生效模型**的密钥。请先给该供应商配置密钥，否则探测结果与该供应商的真实配置无关。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -465,7 +467,7 @@ internal fun ModelSection(
             "providerEdit" -> {
                 BackRow { onNavigateSub(returnSub, null) }
                 Text(
-                    text = if (fId.isEmpty()) "添加供应商" else "编辑供应商",
+                    text = if (fId.isEmpty()) tr("添加供应商") else tr("编辑供应商"),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(bottom = 8.dp),
@@ -473,14 +475,14 @@ internal fun ModelSection(
                 OutlinedTextField(
                     value = fName,
                     onValueChange = { fName = it },
-                    label = { Text("名称") },
+                    label = { Text(tr("名称")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = fUrl,
                     onValueChange = { fUrl = it },
-                    label = { Text("Base URL，如 https://api.deepseek.com/v1") },
+                    label = { Text(tr("Base URL，如 https://api.deepseek.com/v1")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
@@ -495,12 +497,12 @@ internal fun ModelSection(
                 OutlinedTextField(
                     value = fKey,
                     onValueChange = { fKey = it; fKeyTouched = true },
-                    label = { Text(if (fId.isEmpty()) "API Key" else "API Key（留空=不改）") },
+                    label = { Text(if (fId.isEmpty()) "API Key" else tr("API Key（留空=不改）")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
                 Text(
-                    text = "密钥走内核 key_touched 语义：没碰输入框就沿用旧值，空框 ≠ 清空。",
+                    text = tr("密钥走内核 key_touched 语义：没碰输入框就沿用旧值，空框 ≠ 清空。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -509,7 +511,7 @@ internal fun ModelSection(
                     modifier = Modifier.padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    SmallPill("保存", primary = true) {
+                    SmallPill(tr("保存"), primary = true) {
                         vm.saveProvider(
                             id = fId.ifEmpty { providerIdOf(fUrl) },
                             name = fName.trim().ifEmpty { hostOf(fUrl) },
@@ -523,7 +525,7 @@ internal fun ModelSection(
                         resetProviderForm()
                         onNavigateSub(returnSub ?: "providers", null)
                     }
-                    SmallPill("取消") {
+                    SmallPill(tr("取消")) {
                         resetProviderForm()
                         onNavigateSub(returnSub, null)
                     }
@@ -614,7 +616,7 @@ private fun ModelRow(
                 )
                 if (isCurrent) {
                     Text(
-                        text = "当前",
+                        text = tr("当前"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
@@ -634,7 +636,7 @@ private fun ModelRow(
         }
         if (!isCurrent) {
             Text(
-                text = "设为当前",
+                text = tr("设为当前"),
                 style = MaterialTheme.typography.labelSmall,
                 color = Clay,
                 modifier = Modifier
@@ -644,7 +646,7 @@ private fun ModelRow(
             )
         }
         Text(
-            text = "编辑",
+            text = tr("编辑"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
@@ -653,7 +655,7 @@ private fun ModelRow(
                 .padding(horizontal = 8.dp, vertical = 5.dp),
         )
         Text(
-            text = if (pendingDelete) "确认删除" else "删除",
+            text = if (pendingDelete) tr("确认删除") else tr("删除"),
             style = MaterialTheme.typography.labelSmall,
             color = if (pendingDelete) {
                 MaterialTheme.colorScheme.error

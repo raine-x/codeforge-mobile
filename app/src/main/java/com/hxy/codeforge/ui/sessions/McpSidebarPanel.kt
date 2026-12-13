@@ -58,6 +58,8 @@ import com.hxy.codeforge.ui.setPluginEnabled
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.SerifDisplay
 import com.hxy.codeforge.ui.uninstallPlugin
+import com.hxy.codeforge.ui.common.tr
+import com.hxy.codeforge.ui.common.trf
 
 /**
  * 侧栏「插件」管理面板，统一承载已安装 `.cfplugin` 插件包、手动 MCP 条目与内置只读功能列表。
@@ -150,12 +152,12 @@ fun McpSidebarPanel(
                     .padding(start = 4.dp),
             ) {
                 Text(
-                    text = "插件",
+                    text = tr("插件"),
                     style = SerifDisplay.copy(fontSize = 19.sp),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "已安装 $activeInstalledCount/${installedPlugins.size} · 手动 MCP $activeManualCount/${manualPlugins.size}",
+                    text = trf("已安装 {0}/{1} · 手动 MCP {2}/{3}", activeInstalledCount, installedPlugins.size, activeManualCount, manualPlugins.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -173,7 +175,7 @@ fun McpSidebarPanel(
         ) {
             item(key = "__hint__") {
                 Text(
-                    text = "支持导入 .cfplugin 插件包（可执行工具 + 纯文本技能），或直接手动接入 MCP 服务。",
+                    text = tr("支持导入 .cfplugin 插件包（可执行工具 + 纯文本技能），或直接手动接入 MCP 服务。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -196,7 +198,7 @@ fun McpSidebarPanel(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = if (state.pluginBusy) "处理中…" else "+ 导入插件包",
+                            text = if (state.pluginBusy) tr("处理中…") else tr("+ 导入插件包"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
@@ -209,7 +211,7 @@ fun McpSidebarPanel(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = if (addingManual) "收起手动表单" else "+ 手动添加 MCP",
+                            text = if (addingManual) tr("收起手动表单") else tr("+ 手动添加 MCP"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -261,15 +263,15 @@ fun McpSidebarPanel(
             // 分组 1：已安装插件包
             item(key = "__header_installed__") {
                 GroupSectionHeader(
-                    title = "已安装插件包（${installedPlugins.size}）",
-                    subtitle = "包含可执行工具包与纯文本技能包，点行查看权限、密钥与工具详情",
+                    title = trf("已安装插件包（{0}）", installedPlugins.size),
+                    subtitle = tr("包含可执行工具包与纯文本技能包，点行查看权限、密钥与工具详情"),
                 )
             }
 
             if (installedPlugins.isEmpty()) {
                 item(key = "__empty_installed__") {
                     Text(
-                        text = "尚未导入插件包。点上方「+ 导入插件包」选择 .cfplugin 文件即可安装。",
+                        text = tr("尚未导入插件包。点上方「+ 导入插件包」选择 .cfplugin 文件即可安装。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -289,15 +291,15 @@ fun McpSidebarPanel(
             // 分组 2：手动添加的 MCP
             item(key = "__header_manual__") {
                 GroupSectionHeader(
-                    title = "手动添加（${manualPlugins.size}）",
-                    subtitle = "直接写入内核配置的标准 MCP 服务",
+                    title = trf("手动添加（{0}）", manualPlugins.size),
+                    subtitle = tr("直接写入内核配置的标准 MCP 服务"),
                 )
             }
 
             if (manualPlugins.isEmpty()) {
                 item(key = "__empty_manual__") {
                     Text(
-                        text = "没有手动添加的 MCP 服务。",
+                        text = tr("没有手动添加的 MCP 服务。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -326,8 +328,8 @@ fun McpSidebarPanel(
             if (builtinPlugins.isNotEmpty()) {
                 item(key = "__header_builtin__") {
                     GroupSectionHeader(
-                        title = "内置功能（${builtinPlugins.size} · 只读）",
-                        subtitle = "编译进内核的原生模式，可在「设置 → 内置插件」中启停",
+                        title = trf("内置功能（{0} · 只读）", builtinPlugins.size),
+                        subtitle = tr("编译进内核的原生模式，可在「设置 → 内置插件」中启停"),
                     )
                 }
                 items(builtinPlugins, key = { "builtin-${it.id}" }) { bp ->
@@ -422,18 +424,18 @@ private fun InstalledPluginRow(
 ) {
     val manifest = plugin.manifest
     val statusText = when {
-        !plugin.enabled -> "未启用"
+        !plugin.enabled -> tr("未启用")
         manifest.isPureSkill -> {
             val syncedCount = plugin.skillRefs.count { it.syncedInWorkspace }
             if (syncedCount > 0) {
-                "已启用 · 已同步 $syncedCount/${plugin.skillRefs.size} 个技能"
+                trf("已启用 · 已同步 {0}/{1} 个技能", syncedCount, plugin.skillRefs.size)
             } else {
-                "已启用 · ${plugin.skillRefs.size} 个纯文本技能"
+                trf("已启用 · {0} 个纯文本技能", plugin.skillRefs.size)
             }
         }
-        mcpStatus?.loaded == true -> "运行中"
-        mcpStatus?.configured == true -> "已启用（等待加载）"
-        else -> "已启用"
+        mcpStatus?.loaded == true -> tr("运行中")
+        mcpStatus?.configured == true -> tr("已启用（等待加载）")
+        else -> tr("已启用")
     }
     val statusActive = plugin.enabled && (manifest.isPureSkill || mcpStatus?.loaded == true)
 
@@ -484,7 +486,7 @@ private fun InstalledPluginRow(
             }
         }
         Text(
-            text = "详情",
+            text = tr("详情"),
             style = MaterialTheme.typography.labelSmall,
             color = Clay,
             modifier = Modifier
@@ -512,9 +514,9 @@ private fun ManualPluginRow(
     onDelete: () -> Unit,
 ) {
     val status = when {
-        plugin.loaded -> "运行中"
-        plugin.configured -> "已启用（等待加载）"
-        else -> "未启用"
+        plugin.loaded -> tr("运行中")
+        plugin.configured -> tr("已启用（等待加载）")
+        else -> tr("未启用")
     }
     Row(
         modifier = Modifier
@@ -554,7 +556,7 @@ private fun ManualPluginRow(
             )
         }
         Text(
-            text = if (pendingDelete) "确认删除" else "删除",
+            text = if (pendingDelete) tr("确认删除") else tr("删除"),
             style = MaterialTheme.typography.labelSmall,
             color = if (pendingDelete) {
                 MaterialTheme.colorScheme.error
@@ -624,9 +626,9 @@ private fun BuiltinPluginReadOnlyRow(bp: BuiltinPluginInfo) {
         }
         Text(
             text = when {
-                !bp.enabled -> "已关闭"
-                bp.allowModify == true -> "已开启 · 含修改"
-                else -> "已开启"
+                !bp.enabled -> tr("已关闭")
+                bp.allowModify == true -> tr("已开启 · 含修改")
+                else -> tr("已开启")
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (bp.enabled) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -662,7 +664,7 @@ private fun ManualAddMcpForm(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "手动接入 MCP 服务",
+            text = tr("手动接入 MCP 服务"),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -670,14 +672,14 @@ private fun ManualAddMcpForm(
         OutlinedTextField(
             value = fName,
             onValueChange = onNameChange,
-            label = { Text("名称（唯一，用作工具前缀）") },
+            label = { Text(tr("名称（唯一，用作工具前缀）")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = fDisplay,
             onValueChange = onDisplayChange,
-            label = { Text("显示名（可选）") },
+            label = { Text(tr("显示名（可选）")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -711,7 +713,7 @@ private fun ManualAddMcpForm(
             OutlinedTextField(
                 value = fEndpoint,
                 onValueChange = onEndpointChange,
-                label = { Text("端点 URL（https://…）") },
+                label = { Text(tr("端点 URL（https://…）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -719,14 +721,14 @@ private fun ManualAddMcpForm(
             OutlinedTextField(
                 value = fCommand,
                 onValueChange = onCommandChange,
-                label = { Text("启动命令（如 npx）") },
+                label = { Text(tr("启动命令（如 npx）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = fArgs,
                 onValueChange = onArgsChange,
-                label = { Text("参数（空格分隔）") },
+                label = { Text(tr("参数（空格分隔）")) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -734,7 +736,7 @@ private fun ManualAddMcpForm(
         OutlinedTextField(
             value = fDesc,
             onValueChange = onDescChange,
-            label = { Text("描述（可选）") },
+            label = { Text(tr("描述（可选）")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -743,13 +745,13 @@ private fun ManualAddMcpForm(
             val canAdd = fName.trim().isNotEmpty() &&
                 (if (fHttp) fEndpoint.trim().isNotEmpty() else fCommand.trim().isNotEmpty())
             ActionPillButton(
-                text = "添加",
+                text = tr("添加"),
                 primary = true,
                 enabled = canAdd,
                 onClick = { if (canAdd) onSubmit() },
             )
             ActionPillButton(
-                text = "取消",
+                text = tr("取消"),
                 primary = false,
                 onClick = onCancel,
             )

@@ -97,6 +97,7 @@ interface CoreTransport {
 
     fun connect()
     fun disconnect()
+    fun shutdown() = disconnect()
 
     /** 发送用户消息；[attachments] 为相对工作区路径（如 `attachments/xxx`）。 */
     fun sendMessage(text: String, attachments: List<String> = emptyList())
