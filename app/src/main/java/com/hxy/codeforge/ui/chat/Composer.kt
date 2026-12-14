@@ -73,8 +73,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import androidx.compose.runtime.State
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -306,17 +307,20 @@ fun Composer(
         voiceNotice = e
     }
 
+    val latestHandleFinal by rememberLatestRef<(String) -> Unit> { handleFinal(it) }
+    val latestHandleVoiceError by rememberLatestRef<(String) -> Unit> { handleVoiceError(it) }
+
     // 云端引擎（硅基流动）：只在开关+Key 齐备时参与路由，见 toggleVoice
     val cloudEngine = remember { CloudVoiceEngine(context) }
     DisposableEffect(cloudEngine) {
         // 云端没有中间结果，onPartial 不接；转写期间由 transcribing 顶住输入区
         cloudEngine.onFinal = {
             transcribing = false
-            handleFinal(it)
+            latestHandleFinal(it)
         }
         cloudEngine.onError = {
             transcribing = false
-            handleVoiceError(it)
+            latestHandleVoiceError(it)
         }
         cloudEngine.onListeningChanged = { v ->
             listening = v
@@ -573,6 +577,7 @@ fun Composer(
         }
         onSend(input, attachments)
         input = ""
+        editor = TextFieldValue("")
         attachments = listOf()
         onDraftChange(sessionId, "")
     }
@@ -595,7 +600,9 @@ fun Composer(
             enter = expandVertically(tween(160)) + fadeIn(tween(140)),
             exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
         ) {
-            EditPromptBar(canSend = canSend, onCancel = onCancelEdit, onSend = ::doSend)
+            // 禁止使用 ::doSend 局部函数引用：FunctionReference.equals 忽略捕获的 MutableState，
+            // 切换会话/工作区后 rememberSaveable(sessionId) 重建 input 状态会导致子组件沿用旧闭包。
+            EditPromptBar(canSend = canSend, onCancel = onCancelEdit, onSend = { doSend() })
         }
 
         // 计划书面板：输入卡整体上移，面板在它上方展开（不盖住正在输入的文字）
@@ -800,9 +807,11 @@ fun Composer(
                         transcribing = transcribing,
                         voiceBg = palette.text,
                         voiceFg = palette.solid,
-                        onSend = ::doSend,
+                        // 必须使用普通 lambda 而非 ::doSend / ::toggleVoice，防止 FunctionReference.equals
+                        // 在切会话/工作区后被 Compose 判定为未变化而永久锁死首个会话的 input 状态。
+                        onSend = { doSend() },
                         onStop = onStop,
-                        onVoice = ::toggleVoice,
+                        onVoice = { toggleVoice() },
                     )
                 }
             }
@@ -833,7 +842,7 @@ fun Composer(
                     )
                 },
                 onPickFile = { filePicker.launch("*/*") },
-                onTakePhoto = ::takePhoto,
+                onTakePhoto = { takePhoto() },
                 // 二级入口：先收起附件面板再开弹层，否则面板会被弹层压住看不到收起
                 onOpenSkills = {
                     onAttachPanelChange(false)
@@ -913,6 +922,14 @@ fun Composer(
 }
 
 /**
+ * 引用相等语义的最新回调持有器：避免 Kotlin 局部函数引用（FunctionReference.equals 忽略捕获状态）
+ * 在 rememberUpdatedState 的默认结构相等策略下被误判为未变化而卡死旧闭包。
+ */
+@Composable
+private fun <T> rememberLatestRef(value: T): State<T> =
+    remember { mutableStateOf(value, referentialEqualityPolicy()) }.apply { this.value = value }
+
+/**
  * 主按钮（按优先级覆盖语音 / 打断 / 转向 steer / 发送）：
  * `listening` 点击收口，`running` 且空输入点按语音、长按 1s 打断（外圈圆弧进度），有内容时发送或并入当前轮。
  */
@@ -930,9 +947,9 @@ private fun MainButton(
     voiceBg: Color = MaterialTheme.colorScheme.onBackground,
     voiceFg: Color = MaterialTheme.colorScheme.background,
 ) {
-    val latestOnSend by rememberUpdatedState(onSend)
-    val latestOnStop by rememberUpdatedState(onStop)
-    val latestOnVoice by rememberUpdatedState(onVoice)
+    val latestOnSend by rememberLatestRef(onSend)
+    val latestOnStop by rememberLatestRef(onStop)
+    val latestOnVoice by rememberLatestRef(onVoice)
     val state = when {
         listening -> "listening"
         running && !hasContent -> "stopVoice"
@@ -990,7 +1007,7 @@ private fun MainButton(
                     .size(40.dp)
                     .background(bg, CircleShape)
                     .semantics { contentDescription = desc }
-                    .noRippleClickable { onClick() },
+                    .noRippleClickable(onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 when (target) {
@@ -1038,8 +1055,8 @@ private fun StopVoiceButton(
     voiceBg: Color,
     voiceFg: Color,
 ) {
-    val latestOnTapVoice by rememberUpdatedState(onTapVoice)
-    val latestOnStop by rememberUpdatedState(onStop)
+    val latestOnTapVoice by rememberLatestRef(onTapVoice)
+    val latestOnStop by rememberLatestRef(onStop)
     val haptic = LocalHapticFeedback.current
     var progress by remember { mutableStateOf(0f) }
     var fired by remember { mutableStateOf(false) }

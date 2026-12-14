@@ -19,6 +19,8 @@ sealed interface CoreEvent {
         val sessions: List<SessionItem> = emptyList(),
         val tools: List<String> = emptyList(),
         val model: String = "",
+        val runningSessions: Set<String> = emptySet(),
+        val workspace: String = "",
     ) : CoreEvent
 
     /** 传输层连通性事件，与携带业务负载的 [Ready] 帧分离。 */
@@ -72,8 +74,14 @@ sealed interface CoreEvent {
     /** 历史截断信号，清理当前流态并等待新 history 快照。 */
     data class StreamReset(val sessionId: String) : CoreEvent
 
-    data class Failure(val message: String) : CoreEvent
-    data class Warning(val message: String) : CoreEvent
+    data class Failure(val message: String, val sessionId: String = "") : CoreEvent
+    data class Warning(val message: String, val sessionId: String = "") : CoreEvent
+
+    /** 断线重连后服务端事件缓冲不足以连续补放，提示客户端回退 load_session 拉全量快照。 */
+    data class ReplayGap(val sessionId: String, val latestSeq: Long = 0L) : CoreEvent
+
+    /** 断线重连补放结束信号。 */
+    data class ReplayDone(val sessionId: String, val latestSeq: Long = 0L) : CoreEvent
 
     data class Checkpoints(
         val sessionId: String,
@@ -101,6 +109,19 @@ interface CoreTransport {
 
     /** 发送用户消息；[attachments] 为相对工作区路径（如 `attachments/xxx`）。 */
     fun sendMessage(text: String, attachments: List<String> = emptyList())
+
+    /** 向显式指定的 [sessionId] 发送用户消息，不依赖共享可变的 currentSession，防止并发切会话串台。 */
+    fun sendMessageTo(sessionId: String, text: String, attachments: List<String> = emptyList()): Boolean {
+        if (sessionId.isNotBlank()) setCurrentSession(sessionId)
+        sendMessage(text, attachments)
+        return true
+    }
+
+    /** 断线重连后按 [lastSeq] 向内核请求补放该会话遗漏的事件帧。 */
+    fun replay(sessionId: String, lastSeq: Long) {}
+
+    /** 查询本地已收到的该会话最大 event_seq（0 表示尚无记录）。 */
+    fun lastSeqFor(sessionId: String): Long = 0L
 
     /** 运行中追加指令并入当前上下文。 */
     fun steer(text: String)

@@ -54,8 +54,9 @@ class HttpCoreTransport(
         .build()
 
     private var ws: WebSocket? = null
-    private var currentSession = ""
+    @Volatile private var currentSession = ""
     private var msgSeq = 0
+    private val lastSeqBySession = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     @Volatile private var visibilityHidden: Boolean = false
 
@@ -155,16 +156,32 @@ class HttpCoreTransport(
     }
 
     override fun sendMessage(text: String, attachments: List<String>) {
+        sendMessageTo(currentSession, text, attachments)
+    }
+
+    override fun sendMessageTo(sessionId: String, text: String, attachments: List<String>): Boolean {
         val o = JSONObject()
             .put("type", "user_message")
-            // 必须携带 session_id，空值会触发服务端创建新会话
-            .put("session_id", currentSession)
+            // 必须携带显式锁定的 session_id，避免异步上传期间切会话导致串台；空值会触发服务端建新会话
+            .put("session_id", sessionId)
             .put("text", text)
         if (attachments.isNotEmpty()) {
             o.put("attachments", JSONArray(attachments))
         }
-        send(o)
+        return send(o)
     }
+
+    override fun replay(sessionId: String, lastSeq: Long) {
+        if (sessionId.isBlank()) return
+        send(
+            JSONObject()
+                .put("type", "replay")
+                .put("session_id", sessionId)
+                .put("last_seq", lastSeq.coerceAtLeast(0L)),
+        )
+    }
+
+    override fun lastSeqFor(sessionId: String): Long = lastSeqBySession[sessionId] ?: 0L
 
     override fun steer(text: String) {
         send(
@@ -271,16 +288,35 @@ class HttpCoreTransport(
     override fun newSession(): Boolean =
         send(JSONObject().put("type", "new_session"))
 
+    private fun recordSessionSeq(sessionId: String, seq: Long) {
+        while (true) {
+            val prev = lastSeqBySession[sessionId]
+            if (prev != null && prev >= seq) return
+            if (prev == null) {
+                if (lastSeqBySession.putIfAbsent(sessionId, seq) == null) return
+            } else if (lastSeqBySession.replace(sessionId, prev, seq)) {
+                return
+            }
+        }
+    }
+
     private fun send(obj: JSONObject): Boolean {
         val socket = ws ?: return false
         return runCatching { socket.send(obj.toString()) }.getOrDefault(false)
     }
 
     private fun handleFrame(raw: String) {
-        val event = CoreFrames.parse(JSONObject(raw), currentSession) { "h-${msgSeq++}" } ?: return
+        val obj = JSONObject(raw)
+        val rawSid = obj.optString("session_id")
+        val evSeq = obj.optLong("event_seq", 0L)
+        if (rawSid.isNotEmpty() && evSeq > 0L) {
+            recordSessionSeq(rawSid, evSeq)
+        }
+        val event = CoreFrames.parse(obj, currentSession) { "h-${msgSeq++}" } ?: return
         when (event) {
-            is CoreEvent.SessionClaimed -> currentSession = event.sessionId
-            is CoreEvent.History -> currentSession = event.sessionId
+            // 仅在传输层尚未锁定会话时才自动采纳 session 帧，避免并发后台会话广播把 currentSession 拽走；
+            // 显式切会话与新建认领统一由 ViewModel 调用 setCurrentSession() 控制。
+            is CoreEvent.SessionClaimed -> if (currentSession.isEmpty()) currentSession = event.sessionId
             else -> Unit
         }
         _events.tryEmit(event)

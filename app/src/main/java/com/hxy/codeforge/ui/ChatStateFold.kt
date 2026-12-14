@@ -92,9 +92,155 @@ internal fun isBackgroundSessionEvent(e: CoreEvent, currentSessionId: String): B
         is CoreEvent.SubagentUpdate -> e.sessionId
         is CoreEvent.Busy -> e.sessionId
         is CoreEvent.Idle -> e.sessionId
+        is CoreEvent.Failure -> e.sessionId
+        is CoreEvent.Warning -> e.sessionId
+        is CoreEvent.ReplayGap -> e.sessionId
+        is CoreEvent.ReplayDone -> e.sessionId
         else -> return false
     }
     return sid.isNotEmpty() && currentSessionId.isNotEmpty() && sid != currentSessionId
+}
+
+/** 判断 `session` 帧是否应认领为当前前台会话（防止后台并发会话广播强行拽走视图）。 */
+internal fun shouldClaimSession(
+    eventSessionId: String,
+    currentSessionId: String,
+    awaitingNewSession: Boolean,
+): Boolean = eventSessionId.isNotBlank() && (
+    awaitingNewSession || currentSessionId.isBlank() || eventSessionId == currentSessionId
+)
+
+/** 判断 `history` 帧是否应接管当前视图（等待目标切换时仅认目标会话，否则认当前会话快照）。 */
+internal fun shouldAcceptHistory(
+    eventSessionId: String,
+    currentSessionId: String,
+    awaitingHistoryFor: String?,
+): Boolean = when {
+    eventSessionId.isBlank() -> true
+    awaitingHistoryFor != null -> awaitingHistoryFor == eventSessionId
+    else -> currentSessionId.isBlank() || eventSessionId == currentSessionId
+}
+
+/** 以内核 `ready.running_sessions` 为权威来源刷新会话列表 busy 态。 */
+internal fun mergeRunningSessions(
+    items: List<SessionItem>,
+    runningIds: Set<String>,
+): List<SessionItem> = items.map { it.copy(busy = it.id in runningIds) }
+
+/**
+ * 将后台运行中会话的增量流事件（Delta / Thinking / ToolStart / ToolEnd）折叠为单条流式消息缓存，
+ * 以便用户切回该会话时把未落盘的在途输出无缝拼回视图。
+ */
+internal fun foldInFlightEvent(
+    current: ChatMessage?,
+    event: CoreEvent,
+    newId: () -> String,
+    now: Long,
+): ChatMessage? = when (event) {
+    is CoreEvent.Delta -> {
+        val base = current ?: ChatMessage(
+            id = newId(),
+            role = MsgRole.Assistant,
+            text = "",
+            streaming = true,
+            time = now,
+        )
+        base.copy(
+            text = base.text + event.text,
+            streaming = true,
+            segments = appendTextSegment(base.segments, event.text),
+        )
+    }
+
+    is CoreEvent.Thinking -> {
+        val base = current ?: ChatMessage(
+            id = newId(),
+            role = MsgRole.Assistant,
+            text = "",
+            streaming = true,
+            time = now,
+        )
+        base.copy(
+            thinking = (base.thinking ?: "") + event.text,
+            streaming = true,
+            segments = appendThinkingSegment(base.segments, event.text),
+        )
+    }
+
+    is CoreEvent.ToolStart -> {
+        val base = current ?: ChatMessage(
+            id = newId(),
+            role = MsgRole.Assistant,
+            text = "",
+            streaming = true,
+            time = now,
+        )
+        val call = ToolCall(
+            id = event.toolCallId,
+            name = event.name,
+            input = event.input,
+            state = ToolState.Running,
+        )
+        val tools = base.tools.toMutableList()
+        val at = tools.indexOfFirst { it.id == call.id }
+        if (at >= 0) tools[at] = call else tools.add(call)
+        base.copy(
+            streaming = true,
+            tools = tools,
+            segments = upsertToolSegment(base.segments, call),
+        )
+    }
+
+    is CoreEvent.ToolEnd -> {
+        if (current == null) {
+            null
+        } else {
+            val tools = current.tools.toMutableList()
+            val at = tools.indexOfFirst { it.id == event.toolCallId }
+            if (at >= 0) {
+                tools[at] = tools[at].copy(
+                    output = event.output,
+                    state = if (event.failed) ToolState.Failed else ToolState.Ok,
+                    diffAdded = event.diffAdded,
+                    diffRemoved = event.diffRemoved,
+                    diff = event.diff,
+                )
+                val segs = current.segments.map { seg ->
+                    if (seg is MessageSegment.Tool && seg.call.id == event.toolCallId) {
+                        MessageSegment.Tool(tools[at])
+                    } else {
+                        seg
+                    }
+                }
+                current.copy(tools = tools, segments = segs)
+            } else {
+                current
+            }
+        }
+    }
+
+    else -> current
+}
+
+/** 将未落盘的在途流式消息合并到 `history` 快照尾部（若已持久化则去重不重复追加）。 */
+internal fun mergeInFlightMessage(
+    historyMessages: List<ChatMessage>,
+    inFlight: ChatMessage?,
+): List<ChatMessage> {
+    if (inFlight == null) return historyMessages
+    val hasContent = inFlight.text.isNotEmpty() || !inFlight.thinking.isNullOrEmpty() || inFlight.tools.isNotEmpty()
+    if (!hasContent) return historyMessages
+    val last = historyMessages.lastOrNull()
+    if (last != null && last.role == MsgRole.Assistant) {
+        val sameText = inFlight.text.isNotEmpty() && last.text == inFlight.text
+        val inFlightToolIds = inFlight.tools.map { it.id }.filter { it.isNotEmpty() }.toSet()
+        val lastToolIds = last.tools.map { it.id }.filter { it.isNotEmpty() }.toSet()
+        val toolsAlreadyPersisted = inFlightToolIds.isNotEmpty() && lastToolIds.containsAll(inFlightToolIds)
+        if (sameText && (inFlightToolIds.isEmpty() || toolsAlreadyPersisted)) {
+            return historyMessages
+        }
+    }
+    return historyMessages + inFlight
 }
 
 /** 助手正文增量：并入当前流式消息，没有就新建一条。 */
@@ -236,13 +382,19 @@ internal fun ChatUiState.foldIdle(sessionId: String, showPlan: Boolean): ChatUiS
     ).applySessions(sessions.map { if (it.id == sessionId) it.copy(busy = false) else it })
 }
 
-/** 失败收尾：同样要清流式标记与挂着的运行中工具行，并挂上错误横幅。 */
-internal fun ChatUiState.foldFailure(banner: Banner): ChatUiState = copy(
+/** 失败收尾：同样要清流式标记与挂着的运行中工具行，复位对应会话 busy 态，并挂上错误横幅。 */
+internal fun ChatUiState.foldFailure(banner: Banner, sessionId: String = currentSessionId): ChatUiState = copy(
     running = false,
     pendingStage = "",
     banner = banner,
     messages = messages.map { m ->
         sweepMessage(if (m.streaming) m.copy(streaming = false) else m)
+    },
+).applySessions(
+    if (sessionId.isNotBlank()) {
+        sessions.map { if (it.id == sessionId) it.copy(busy = false) else it }
+    } else {
+        sessions
     },
 )
 

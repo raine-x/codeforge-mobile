@@ -36,7 +36,7 @@ import com.hxy.codeforge.ui.common.trf
 
 fun ChatViewModel.switchSession(id: String) {
     if (id == _state.value.currentSessionId) return
-    transport?.loadSession(id)
+    requestLoadSession(id)
 }
 /** 撤销当前会话最近一次文件写入（内核按会话分桶；撤销结果只回传路径与剩余步数）。 */
 fun ChatViewModel.undoLastWrite(sessionId: String = _state.value.currentSessionId) {
@@ -113,21 +113,18 @@ fun ChatViewModel.newSessionInProject(workspace: String) {
         return
     }
     if (_state.value.workspaceSwitching || newSessionGate != null) return
-    if (workspace == _state.value.currentWorkspace) {
+    if (sameWorkspacePath(workspace, _state.value.currentWorkspace)) {
         createSessionInternal()
         return
     }
-    if (_state.value.sessions.any { it.busy }) {
-        toast(tr("有会话正在运行，暂不能切换项目"), isError = true)
-        return
-    }
-    val display = _state.value.projects.firstOrNull { it.workspace == workspace }?.name
+    val display = _state.value.projects.firstOrNull { sameWorkspacePath(it.workspace, workspace) }?.name
         ?: displayWorkspaceName(workspace)
     viewModelScope.launch {
         _state.update { it.copy(workspaceSwitching = true) }
         installBuiltinSkills(workspace)
         when (val r = a.setWorkspace(workspace)) {
             is KernelApi.ApiResult.Ok -> {
+                kernelWorkspace = workspace
                 _state.update {
                     it.copy(
                         currentWorkspace = workspace,
@@ -234,16 +231,12 @@ fun ChatViewModel.createProject(name: String, workspacePath: String, permission:
         }
         return
     }
-    // 新建项目也是切工作区：别的项目在跑时切过去会改掉那一轮的文件根
-    if (!sameWorkspacePath(path, _state.value.currentWorkspace) && _state.value.sessions.any { it.busy }) {
-        toast(tr("有会话正在运行，暂不能新建项目"), isError = true)
-        return
-    }
     viewModelScope.launch {
         _state.update { it.copy(workspaceSwitching = true) }
         installBuiltinSkills(path)
         when (val r = a.setWorkspace(path)) {
             is KernelApi.ApiResult.Ok -> {
+                kernelWorkspace = path
                 a.setPerm(permission.name.lowercase())
                 // 显示名只写 workspace_names（纯显示名）：内核明确「改 workspace
                 // 会让项目失去工作区」，所以绝不能拿显示名当归属键。
@@ -263,9 +256,13 @@ fun ChatViewModel.createProject(name: String, workspacePath: String, permission:
                     )
                 }
                 AppSettings.setLastPermission(permission.name)
-                // WS 帧发不出去（连接刚断）时项目已切好但会话没建：必须告知，
-                // 否则侧栏看起来「新建项目没反应」。
+                // 登记 newSessionGate，确保后续 session 帧由 shouldClaimSession 正常认领并切换前台会话。
+                val gate = kotlinx.coroutines.CompletableDeferred<String>()
+                newSessionGate = gate
                 val created = t.newSession()
+                if (!created && newSessionGate === gate) {
+                    newSessionGate = null
+                }
                 refreshWorkspaces()
                 t.listSessions()
                 if (created) {
@@ -314,26 +311,21 @@ fun ChatViewModel.switchProject(workspace: String) {
     }
     val target = workspace.ifBlank { EnvKit.inboxSpace(getApplication()).absolutePath }
     // 已在当前项目：只把列表刷新一次，不打断正在进行的会话
-    if (target == _state.value.currentWorkspace) {
+    if (sameWorkspacePath(target, _state.value.currentWorkspace)) {
         t.listSessions()
         return
     }
-    // 工作区是内核进程的全局状态，切它会改掉正在跑那一轮的文件根
-    // （内核 /api/workspace 自己不做这个检查），所以壳侧必须挡住。
-    if (_state.value.sessions.any { it.busy }) {
-        toast(tr("有会话正在运行，暂不能切换项目"), isError = true)
-        return
-    }
-    val display = _state.value.projects.firstOrNull { it.workspace == target }?.name
+    val display = _state.value.projects.firstOrNull { sameWorkspacePath(it.workspace, target) }?.name
         ?: displayWorkspaceName(target)
     viewModelScope.launch {
         _state.update { it.copy(workspaceSwitching = true) }
         installBuiltinSkills(target)
         when (val r = a.setWorkspace(target)) {
             is KernelApi.ApiResult.Ok -> {
+                kernelWorkspace = target
                 // 内核会话列表按 updated_at 倒序，第一条命中即该项目最近的会话
                 val latest = _state.value.sessions.firstOrNull {
-                    it.workspace == target && !it.archived
+                    sameWorkspacePath(it.workspace, target) && !it.archived
                 }
                 _state.update {
                     it.copy(
@@ -347,7 +339,7 @@ fun ChatViewModel.switchProject(workspace: String) {
                     )
                 }
                 if (latest != null) {
-                    t.loadSession(latest.id)
+                    requestLoadSession(latest.id)
                 } else {
                     requestNewSession(t)
                 }
@@ -424,6 +416,9 @@ fun ChatViewModel.deleteProject(workspace: String) {
     viewModelScope.launch {
         when (val r = a.deleteWorkspace(workspace)) {
             is KernelApi.ApiResult.Ok -> {
+                if (sameWorkspacePath(kernelWorkspace, workspace)) {
+                    kernelWorkspace = ""
+                }
                 _state.update { st ->
                     val ids = st.sessions.filter { it.workspace == workspace }.map { it.id }.toSet()
                     val curHit = st.currentSessionId in ids

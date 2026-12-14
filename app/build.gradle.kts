@@ -36,9 +36,9 @@ android {
         if (persistentKeystore.exists()) {
             create("cf") {
                 storeFile = persistentKeystore
-                storePassword = "codeforge"
-                keyAlias = "codeforge"
-                keyPassword = "codeforge"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.ifBlank { null } ?: "codeforge"
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.ifBlank { null } ?: "codeforge"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.ifBlank { null } ?: "codeforge"
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true

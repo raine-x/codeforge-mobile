@@ -306,4 +306,6 @@ internal fun buildChatTranslations(map: MutableMap<String, TrEntry>) {
     put("打开{0}设置面板", "Opened {0} settings panel", "{0}設定パネルを開く", "{0} 설정 패널 열기")
     put("打开应用", "Opened app", "アプリを起動", "앱 열기")
     put("打开应用 {0}", "Opened {0}", "{0} を開く", "{0} 앱 열기")
+    put("后台会话「{0}」出错：{1}", "Background session \"{0}\" failed: {1}", "バックグラウンドセッション「{0}」でエラー：{1}", "백그라운드 세션 '{0}' 오류: {1}")
+    put("正在处理中…", "Processing…", "処理中…", "처리 중…")
 }

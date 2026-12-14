@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/Android-ARM64--v8a%20(API%2026%2B)-3DDC84?style=flat-square)](app/build.gradle.kts)
 [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square)](app/src/main/java/com/hxy/codeforge/ui)
 
-[中文详版文档 (README_ZH.md)](README_ZH.md) · [English Guide (README_EN.md)](README_EN.md) · [Go 内核 (CodeForge-Go)](https://github.com/raine-x/CodeForge-GO.git)
+[中文详版文档 (docs/README_ZH.md)](docs/README_ZH.md) · [English Guide (docs/README_EN.md)](docs/README_EN.md) · [Go 内核 (CodeForge-Go)](https://github.com/raine-x/CodeForge-GO.git)
 
 </div>
 
@@ -108,8 +108,8 @@ flowchart LR
 
 ## 更多文档 · Documentation
 
-- **[中文详版文档（README_ZH.md）](README_ZH.md)** — 架构分层、`.cfplugin` 规范、构建与签名、已知边界。
-- **[English Full Guide (README_EN.md)](README_EN.md)** — Full English guide for architecture, plugins, and building from source.
+- **[中文详版文档（README_ZH.md）](docs/README_ZH.md)** — 架构分层、`.cfplugin` 规范、构建与签名、已知边界。
+- **[English Full Guide (docs/README_EN.md)](docs/README_EN.md)** — Full English guide for architecture, plugins, and building from source.
 - **[原生化方案与设计（docs/android-native-plan.md）](docs/android-native-plan.md)** — 架构选型与已知风险记录。
 
 ---

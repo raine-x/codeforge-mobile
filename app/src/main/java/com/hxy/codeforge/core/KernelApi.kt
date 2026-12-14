@@ -178,8 +178,11 @@ class KernelApi(private val host: String, private val port: Int) {
 
     // 附件
 
-    /** POST /api/upload_file：将本地文件原子写入当前工作区的 attachments/ 并返回相对路径（staged_path）。 */
-    suspend fun uploadFile(file: java.io.File): ApiResult<String> = withContext(Dispatchers.IO) {
+    /**
+     * POST /api/upload_file：将本地文件原子写入目标工作区的 attachments/ 并返回相对路径（staged_path）。
+     * [sessionId] 非空时通过 `?session_id=` 显式归属到该会话绑定的工作区，支持跨项目多会话并发上传。
+     */
+    suspend fun uploadFile(file: java.io.File, sessionId: String = ""): ApiResult<String> = withContext(Dispatchers.IO) {
         if (!handshaked) {
             (init() as? ApiResult.Err)?.let { return@withContext it as ApiResult<String> }
         }
@@ -194,12 +197,17 @@ class KernelApi(private val host: String, private val port: Int) {
                     ),
                 )
                 .build()
+            val url = if (sessionId.isNotBlank()) {
+                "$base/api/upload_file?session_id=${encode(sessionId)}"
+            } else {
+                "$base/api/upload_file"
+            }
             // 大视频/大文件上传不吃默认 10s 写超时；newBuilder 共享连接池与 cookieJar，零额外线程开销
             client.newBuilder()
                 .writeTimeout(120, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
                 .build()
-                .newCall(Request.Builder().url("$base/api/upload_file").post(body).build())
+                .newCall(Request.Builder().url(url).post(body).build())
                 .execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
@@ -217,9 +225,13 @@ class KernelApi(private val host: String, private val port: Int) {
     /** GET /api/perm：读内核当前权限档（Ready 后回填 UI，防两端不一致）。 */
     suspend fun getPerm(): ApiResult<String> =
         get("/api/perm") { body ->
-            val mode = JSONObject(body).optString("mode").ifEmpty { "ask" }
-            if (mode !in listOf("readonly", "ask", "auto")) error("未知档位：$mode")
-            mode
+            val raw = JSONObject(body).optString("mode").ifEmpty { "ask" }
+            when (raw) {
+                "readonly", "ask", "auto" -> raw
+                // CodeForge-GO v2.1.0 新增 accept_edits 档位，当前移动端三档 UI 向下映射为 ask 避免报错
+                "accept_edits" -> "ask"
+                else -> error("未知档位：$raw")
+            }
         }
 
     /**

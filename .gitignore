@@ -2,17 +2,29 @@
 .gradle/
 .kotlin/
 local.properties
+*.local.properties
+gradle-local.properties
+signing.properties
+keystore.properties
 .idea/
 .trae/
 .DS_Store
 build/
+app/build/
+dist/
 captures/
 .externalNativeBuild/
 .cxx/
 *.apk
 *.aab
 *.keystore
+*.jks
+*.p12
 !debug.keystore
+app/keystore/
+*.tmp
+*.bak
+*~
 .workbuddy-ai/
 .zcode/
 .source/
@@ -26,9 +38,9 @@ captures/
 # OpenRender 上游克隆：独立 git 仓库，构建脚本会自己拉固定 commit。
 # 必须用前导 / 锚到根目录 —— 否则会误伤 tools/openrender/（Windows 下 gitignore 大小写不敏感）
 /OpenRender/
-.frames/
 
-# 本地技术博客草稿
+# 个人文档、本地技术博客与草稿（统一放 person/，不进版本库）
+/person/
 /doc/
 
 # 软著申请材料（本地生成，不提交至公开仓库）

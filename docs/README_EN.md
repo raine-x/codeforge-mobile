@@ -1,13 +1,13 @@
 # CodeForge APP · English Documentation
 
-[Back to Bilingual Overview (README.md)](README.md) · [中文完整文档 (README_ZH.md)](README_ZH.md)
+[Back to Bilingual Overview (../README.md)](../README.md) · [中文完整文档 (README_ZH.md)](README_ZH.md)
 
 ---
 
 Native Android client for CodeForge-Go. The Go kernel runs locally as an isolated process handling tool execution and agent orchestration, while the Kotlin + Jetpack Compose shell drives the UI, streaming Markdown layout, and on-device security analysis workflows over HTTP and WebSocket.
 
 <div align="center">
-  <img src="docs/media/demo.gif" alt="CodeForge APP Walkthrough" width="840" />
+  <img src="media/demo.gif" alt="CodeForge APP Walkthrough" width="840" />
 </div>
 
 ---
@@ -75,7 +75,7 @@ On phones locked to portrait, an accelerometer-based pose detector rotates page 
 
 | Portrait Single-Column Mode (`height > width`) | Portrait Full-Screen Settings |
 |---|---|
-| ![Mobile Portrait](docs/media/mobile-portrait.png) | ![Mobile Fullscreen Settings](docs/media/mobile-settings.png) |
+| ![Mobile Portrait](media/mobile-portrait.png) | ![Mobile Fullscreen Settings](media/mobile-settings.png) |
 
 ---
 
@@ -97,7 +97,7 @@ Mention `@reverse_analysis` (or `@逆向分析`) in any chat to engage the speci
 
 | Two-Pane Landscape · ELF/JNI Analysis Report | Mandatory 5s Disclaimer Before Enabling Modification |
 |---|---|
-| ![Reverse Engineering Report](docs/media/chat-reverse-analysis.png) | ![Reverse Disclaimer Dialog](docs/media/reverse-disclaimer.png) |
+| ![Reverse Engineering Report](media/chat-reverse-analysis.png) | ![Reverse Disclaimer Dialog](media/reverse-disclaimer.png) |
 
 - **Safe Default**: Out of the box, `@reverse_analysis` is strictly **read-only**—no patching, repackaging, or re-signing tools are permitted.
 - **5-Second Compliance Guard**: Enabling **"Allow Modification & Repackaging"** under **Settings → Built-in Plugins → Reverse Analysis** triggers a mandatory 5-second countdown disclaimer (`REVERSE_MODIFY_DISCLAIMER_SECONDS = 5`) keeping the confirm button disabled until read, restricting modification exclusively to software you own or have explicit written authorization / lawful CTF scope to test.
@@ -109,9 +109,9 @@ Mention `@reverse_analysis` (or `@逆向分析`) in any chat to engage the speci
 Send `@phone <natural-language task>` in chat to invoke the autonomous phone-control plugin. Backed by an embedded loopback HTTP MCP server (`20` cohesive tools in `phone/`), it collaborates seamlessly with existing search, file, and workspace tools inside the Go agent loop.
 
 <div align="center">
-  <img src="docs/media/phone-control-settings.png" alt="Phone Control Settings" width="250" />
-  <img src="docs/media/phone-app-skills.png" alt="App Skills Library" width="250" />
-  <img src="docs/media/phone-control-overlay.png" alt="Phone Control Overlay" width="250" />
+  <img src="media/phone-control-settings.png" alt="Phone Control Settings" width="250" />
+  <img src="media/phone-app-skills.png" alt="App Skills Library" width="250" />
+  <img src="media/phone-control-overlay.png" alt="Phone Control Overlay" width="250" />
 </div>
 
 ### 1. Autonomous Loop, Same-Page Batching & Safety Guardrails
@@ -137,7 +137,7 @@ To eliminate repetitive trial-and-error exploration across unfamiliar apps, Code
 Beyond built-in plugins, CodeForge APP imports `.cfplugin` archives (text-only skill bundles or executable `mcp` / `mcp-http` packages) alongside manually configured MCP servers.
 
 <div align="center">
-  <img src="docs/media/plugins-manager.png" alt="Plugins and MCP Manager" width="800" />
+  <img src="media/plugins-manager.png" alt="Plugins and MCP Manager" width="800" />
 </div>
 
 ```json
@@ -244,4 +244,4 @@ The default application ID is `com.hxy.codeforge`. Gradle uses the local, Git-ig
 
 ## License
 
-Dual-licensed under **GNU GPL v3.0 + Commercial License**. Personal, educational, and GPL-3.0 compliant open-source use is governed by [COPYING](COPYING) (GNU GPL v3.0); closed-source commercial integration, OEM pre-installation, or proprietary redistribution requires a written commercial license via `2653603072@qq.com`. Full dual-license terms, the GPL-3.0 Section 6 written source offer, contributor grant, and third-party notices are detailed in [LICENSE](LICENSE).
+Dual-licensed under **GNU GPL v3.0 + Commercial License**. Personal, educational, and GPL-3.0 compliant open-source use is governed by [COPYING](../COPYING) (GNU GPL v3.0); closed-source commercial integration, OEM pre-installation, or proprietary redistribution requires a written commercial license via `2653603072@qq.com`. Full dual-license terms, the GPL-3.0 Section 6 written source offer, contributor grant, and third-party notices are detailed in [LICENSE](../LICENSE).

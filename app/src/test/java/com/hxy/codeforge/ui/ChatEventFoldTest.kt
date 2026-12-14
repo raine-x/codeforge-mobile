@@ -280,4 +280,95 @@ class ChatEventFoldTest {
         val idled = busy.foldIdle("s1", showPlan = false)
         assertEquals("", idled.pendingStage)
     }
+
+    // 多会话并发与状态隔离
+
+    @Test
+    fun `后台会话报错和警告被识别为后台事件且不杀死前台运行态`() {
+        assertTrue(isBackgroundSessionEvent(CoreEvent.Failure("boom", sessionId = "s2"), "s1"))
+        assertTrue(isBackgroundSessionEvent(CoreEvent.Warning("rate limit", sessionId = "s2"), "s1"))
+        assertFalse(isBackgroundSessionEvent(CoreEvent.Failure("boom", sessionId = "s1"), "s1"))
+        assertFalse(isBackgroundSessionEvent(CoreEvent.Failure("global", sessionId = ""), "s1"))
+
+        val state = ChatUiState(
+            currentSessionId = "s1",
+            running = true,
+            sessions = listOf(
+                SessionItem("s1", "A", 1L, busy = true),
+                SessionItem("s2", "B", 2L, busy = true),
+            ),
+        )
+        val after = state.foldFailure(Banner("s1 fail", isError = true), sessionId = "s1")
+        assertFalse(after.running)
+        assertFalse(after.sessions.first { it.id == "s1" }.busy)
+        assertTrue(after.sessions.first { it.id == "s2" }.busy)
+    }
+
+    @Test
+    fun `session 广播认领守卫仅允许当前会话或显式新建切转`() {
+        assertFalse(shouldClaimSession(eventSessionId = "s2", currentSessionId = "s1", awaitingNewSession = false))
+        assertTrue(shouldClaimSession(eventSessionId = "s2", currentSessionId = "s1", awaitingNewSession = true))
+        assertTrue(shouldClaimSession(eventSessionId = "s1", currentSessionId = "s1", awaitingNewSession = false))
+        assertTrue(shouldClaimSession(eventSessionId = "s2", currentSessionId = "", awaitingNewSession = false))
+        assertFalse(shouldClaimSession(eventSessionId = "", currentSessionId = "s1", awaitingNewSession = true))
+    }
+
+    @Test
+    fun `history 守卫过滤迟到的旧会话历史回放`() {
+        assertTrue(shouldAcceptHistory(eventSessionId = "s2", currentSessionId = "s1", awaitingHistoryFor = "s2"))
+        assertFalse(shouldAcceptHistory(eventSessionId = "s1", currentSessionId = "s1", awaitingHistoryFor = "s2"))
+        assertTrue(shouldAcceptHistory(eventSessionId = "s1", currentSessionId = "s1", awaitingHistoryFor = null))
+        assertFalse(shouldAcceptHistory(eventSessionId = "s2", currentSessionId = "s1", awaitingHistoryFor = null))
+        assertTrue(shouldAcceptHistory(eventSessionId = "s2", currentSessionId = "", awaitingHistoryFor = null))
+    }
+
+    @Test
+    fun `mergeRunningSessions 同步后端运行态并清理过期 busy 标记`() {
+        val sessions = listOf(
+            SessionItem("s1", "A", 1L, busy = true),
+            SessionItem("s2", "B", 2L, busy = false),
+            SessionItem("s3", "C", 3L, busy = true),
+        )
+        val merged = mergeRunningSessions(sessions, setOf("s2"))
+        assertFalse(merged.first { it.id == "s1" }.busy)
+        assertTrue(merged.first { it.id == "s2" }.busy)
+        assertFalse(merged.first { it.id == "s3" }.busy)
+    }
+
+    @Test
+    fun `后台会话流式缓冲在切回后无缝并入历史且不丢内容`() {
+        var inFlight: ChatMessage? = null
+        inFlight = foldInFlightEvent(inFlight, CoreEvent.Thinking("s2", "思考中"), newId, 10L)
+        inFlight = foldInFlightEvent(inFlight, CoreEvent.ToolStart("s2", "t1", "bash", "ls"), newId, 11L)
+        inFlight = foldInFlightEvent(
+            inFlight,
+            CoreEvent.ToolEnd("s2", "t1", "done", failed = false, diffAdded = 2),
+            newId,
+            12L,
+        )
+        inFlight = foldInFlightEvent(inFlight, CoreEvent.Delta("s2", "部分回复"), newId, 13L)
+
+        assertNotNull(inFlight)
+        assertEquals("思考中", inFlight!!.thinking)
+        assertEquals("部分回复", inFlight.text)
+        assertEquals(ToolState.Ok, inFlight.tools.single().state)
+
+        val history = listOf(ChatMessage(id = "u1", role = MsgRole.User, text = "你好"))
+        val merged = mergeInFlightMessage(history, inFlight)
+        assertEquals(2, merged.size)
+        assertEquals("部分回复", merged.last().text)
+        assertTrue(merged.last().streaming)
+
+        // 若历史末尾已经落盘了相同正文与工具调用，避免重复叠加。
+        val alreadyPersisted = listOf(
+            ChatMessage(id = "u1", role = MsgRole.User, text = "你好"),
+            ChatMessage(
+                id = "a1",
+                role = MsgRole.Assistant,
+                text = "部分回复",
+                tools = listOf(tool("t1", ToolState.Ok)),
+            ),
+        )
+        assertEquals(2, mergeInFlightMessage(alreadyPersisted, inFlight).size)
+    }
 }

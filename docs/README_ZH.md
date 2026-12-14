@@ -1,13 +1,13 @@
 # CodeForge APP · 中文完整文档
 
-[返回双语主文档 (README.md)](README.md) · [English Guide (README_EN.md)](README_EN.md)
+[返回双语主文档 (../README.md)](../README.md) · [English Guide (README_EN.md)](README_EN.md)
 
 ---
 
 CodeForge-Go 的原生 Android 客户端。Go 内核作为独立进程在本地跑工具调用与推理编排，Kotlin + Compose 壳通过 HTTP + WebSocket 驱动交互界面、流式渲染与端侧安全取证流程。
 
 <div align="center">
-  <img src="docs/media/demo.gif" alt="CodeForge APP Walkthrough" width="840" />
+  <img src="media/demo.gif" alt="CodeForge APP Walkthrough" width="840" />
 </div>
 
 ---
@@ -75,7 +75,7 @@ CodeForge-Go 的原生 Android 客户端。Go 内核作为独立进程在本地�
 
 | 竖屏单栏模式（高 > 宽） | 竖屏全屏设置页 |
 |---|---|
-| ![Mobile Portrait](docs/media/mobile-portrait.png) | ![Mobile Fullscreen Settings](docs/media/mobile-settings.png) |
+| ![Mobile Portrait](media/mobile-portrait.png) | ![Mobile Fullscreen Settings](media/mobile-settings.png) |
 
 ---
 
@@ -97,7 +97,7 @@ CodeForge APP 内置了专为移动端静态取证与二进制逆向分析设计
 
 | 平板双栏 · ELF/JNI 逆向报告输出 | 5 秒强制阅读免责确认弹窗 |
 |---|---|
-| ![Reverse Engineering Report](docs/media/chat-reverse-analysis.png) | ![Reverse Disclaimer Dialog](docs/media/reverse-disclaimer.png) |
+| ![Reverse Engineering Report](media/chat-reverse-analysis.png) | ![Reverse Disclaimer Dialog](media/reverse-disclaimer.png) |
 
 - **只读默认策略**：首次启用或默认状态下，禁止修改目标 APK 字节码、资源文件、签名或 ELF 产物，仅提供结构取证与逆向分析结论。
 - **高风险开关保护**：在 **设置 → 内置插件 → 逆向分析** 下打开「允许修改与重打包」时，客户端会弹出强制阅读倒计时协议窗（`REVERSE_MODIFY_DISCLAIMER_SECONDS = 5`），倒计时未归零前确认按钮不可点击，明确约束仅可用于自有版权应用、明确书面授权目标或合法 CTF / 教学研究。
@@ -109,9 +109,9 @@ CodeForge APP 内置了专为移动端静态取证与二进制逆向分析设计
 在聊天中输入 `@phone <自然语言任务>` 即可启用手机操控插件。模块基于 `phone/` 包内嵌的环回 HTTP MCP 服务（`20` 个工具）实现，与搜索、文件等现有能力协同，由 Go 内核统一调度。
 
 <div align="center">
-  <img src="docs/media/phone-control-settings.png" alt="手机操控设置" width="250" />
-  <img src="docs/media/phone-app-skills.png" alt="应用技能库" width="250" />
-  <img src="docs/media/phone-control-overlay.png" alt="手机操控过程动画" width="250" />
+  <img src="media/phone-control-settings.png" alt="手机操控设置" width="250" />
+  <img src="media/phone-app-skills.png" alt="应用技能库" width="250" />
+  <img src="media/phone-control-overlay.png" alt="手机操控过程动画" width="250" />
 </div>
 
 ### 1. 自主执行闭环、连贯提速与安全边界
@@ -155,7 +155,7 @@ priority: 95
 除内置插件外，客户端支持导入社区标准 `.cfplugin` 归档（纯文本技能包或携带 `mcp` / `mcp-http` 的可执行工具包）及手动添加 MCP 服务。
 
 <div align="center">
-  <img src="docs/media/plugins-manager.png" alt="Plugins and MCP Manager" width="800" />
+  <img src="media/plugins-manager.png" alt="Plugins and MCP Manager" width="800" />
 </div>
 
 ### Manifest 与技能格式
@@ -264,4 +264,4 @@ priority: 95
 
 ## 许可说明
 
-采用 **GNU GPL v3.0 + 商业授权双许可**。个人学习、开源研究与遵循 GPL-3.0 开源传染条款的使用适用 [COPYING](COPYING)（GNU GPL v3.0）；商业闭源集成、OEM 预装、免除源码公开义务或企业商业分发请联系邮箱 `2653603072@qq.com` 获取书面商业授权。详细条款、二进制源码书面要约及第三方组件原许可清单见 [LICENSE](LICENSE)。
+采用 **GNU GPL v3.0 + 商业授权双许可**。个人学习、开源研究与遵循 GPL-3.0 开源传染条款的使用适用 [COPYING](../COPYING)（GNU GPL v3.0）；商业闭源集成、OEM 预装、免除源码公开义务或企业商业分发请联系邮箱 `2653603072@qq.com` 获取书面商业授权。详细条款、二进制源码书面要约及第三方组件原许可清单见 [LICENSE](../LICENSE)。

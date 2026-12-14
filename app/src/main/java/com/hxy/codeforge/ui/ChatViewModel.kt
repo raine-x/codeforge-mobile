@@ -256,6 +256,13 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     // 正在等待 edit_user_message 触发的 edit→history 权威快照：
     // 紧随 edit 帧到达的那一帧 history 仍处在重跑流开始前的空窗，不能清掉 running 与等待提示。
     private var awaitingEditRerun = false
+    // 已知的内核当前工作区根（来自 ready / GET /api/workspace / setWorkspace 成功回调），
+    // 用于幂等短路避免同目录重复 POST /api/workspace 撞 409。
+    internal var kernelWorkspace: String = ""
+    // 当前正在等待的 load_session 目标会话 id：配合 shouldAcceptHistory 防止并发推送的 history 拽走视图。
+    internal var awaitingHistoryFor: String? = null
+    // 按 sessionId 缓冲后台运行中会话尚未落盘的流式助手消息，切回该会话时无缝还原。
+    internal val inFlightBySession = mutableMapOf<String, ChatMessage>()
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
     private val seq = AtomicInteger(0)
@@ -278,6 +285,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         val text: String,
         val attachments: List<String>,
         val bubbleText: String,
+        val targetSessionId: String = "",
     )
 
     /**
@@ -361,10 +369,15 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 if (!h && transport != null) {
                     transport?.listSessions()
                     val sid = _state.value.currentSessionId
-                    // 运行中不重载：History 会把 streaming 态清掉（见 wouldWipe 的教训）
+                    // 运行中不重载：History 会把 streaming 态清掉（见 wouldWipe 的教训）；改为按 lastSeq 补放
                     if (sid.isNotBlank()) {
                         transport?.pullTodos()
-                        if (!_state.value.running) transport?.loadSession(sid)
+                        if (_state.value.running) {
+                            val lastSeq = transport?.lastSeqFor(sid) ?: 0L
+                            if (lastSeq > 0L) transport?.replay(sid, lastSeq)
+                        } else {
+                            requestLoadSession(sid)
+                        }
                     }
                 }
             }
@@ -421,6 +434,9 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     transport?.disconnect()
                     boundKind = BoundKind.Kernel
                     boundPort = kernel.port
+                    kernelWorkspace = ""
+                    awaitingHistoryFor = null
+                    inFlightBySession.clear()
                     _state.update { it.copy(connected = false, banner = null) }
                     bind(HttpCoreTransport(host = "127.0.0.1", port = kernel.port))
                     // REST 客户端随端口重建，并预拉设置页要展示的两份摘要
@@ -467,14 +483,51 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             ?: EnvKit.inboxSpace(getApplication()).absolutePath
     }
 
+    /** 切离当前正在运行的会话前，将其末尾流式助手消息存入内存缓冲，切回时无缝还原。 */
+    internal fun snapshotCurrentInFlight() {
+        val st = _state.value
+        val curId = st.currentSessionId
+        if (!st.running || curId.isBlank()) return
+        val idx = currentTurnAssistantIndex(st.messages)
+        if (idx >= 0) {
+            val msg = st.messages[idx]
+            if (msg.streaming || msg.text.isNotEmpty() || !msg.thinking.isNullOrEmpty() || msg.tools.isNotEmpty()) {
+                inFlightBySession[curId] = msg.copy(streaming = true)
+            }
+        }
+    }
+
+    /** 统一发起 load_session：切离前保留在途流式快照并登记 awaitingHistoryFor 守卫。 */
+    internal fun requestLoadSession(sessionId: String) {
+        if (sessionId.isBlank()) return
+        if (sessionId != _state.value.currentSessionId) {
+            snapshotCurrentInFlight()
+        }
+        awaitingHistoryFor = sessionId
+        transport?.loadSession(sessionId)
+    }
+
     /** 等待会话工作区切换完成再继续（发送附件前必须等待，防止落进旧工作区）。 */
     private suspend fun applySessionSpaceNow(sessionId: String): Boolean {
-        if (sessionId.isEmpty() || boundKind != BoundKind.Kernel) return false
-        val a = api ?: return false
+        if (sessionId.isEmpty() || boundKind != BoundKind.Kernel) return true
+        val a = api ?: return true
         val target = resolveSessionWorkspacePath(sessionId)
         installBuiltinSkills(target)
+        // 先用只读缓存 / GET /api/workspace 比对规范路径：目录已一致时跳过 POST /api/workspace，
+        // 避免同工作区多会话并发或本轮刚启动时触发内核 409 工作区占用冲突。
+        if (kernelWorkspace.isBlank()) {
+            (a.currentWorkspace() as? KernelApi.ApiResult.Ok)?.value
+                ?.takeIf { it.isNotBlank() }
+                ?.let { kernelWorkspace = it }
+        }
+        if (sameWorkspacePath(target, kernelWorkspace)) {
+            return true
+        }
         return when (val r = a.setWorkspace(target)) {
-            is KernelApi.ApiResult.Ok -> true
+            is KernelApi.ApiResult.Ok -> {
+                kernelWorkspace = target
+                true
+            }
             is KernelApi.ApiResult.Err -> {
                 _state.update { it.copy(banner = Banner(r.message, isError = true)) }
                 false
@@ -504,6 +557,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             is KernelApi.ApiResult.Err -> return
         }
         if (root.isBlank()) return
+        kernelWorkspace = root
         installBuiltinSkills(root)
     }
 
@@ -576,6 +630,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
 
             is CoreEvent.Idle -> {
+                inFlightBySession.remove(e.sessionId)
                 // 刚才还在跑才算一轮完成 —— 否则重连/快照里的多余 idle 会刷屏
                 val wasBusy = _state.value.sessions.firstOrNull { it.id == e.sessionId }?.busy == true
                 val title = _state.value.sessions.firstOrNull { it.id == e.sessionId }?.title.orEmpty()
@@ -587,7 +642,50 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 if (wasBusy) notifyDone(tr("任务完成"), trf("会话「{0}」已完成", title.ifBlank { tr("新建会话") }), e.sessionId)
             }
 
-            else -> Unit // 正文/工具/思考等输出：后台的丢弃，不进当前消息流
+            is CoreEvent.Delta, is CoreEvent.Thinking, is CoreEvent.ToolStart, is CoreEvent.ToolEnd -> {
+                val sid = when (e) {
+                    is CoreEvent.Delta -> e.sessionId
+                    is CoreEvent.Thinking -> e.sessionId
+                    is CoreEvent.ToolStart -> e.sessionId
+                    is CoreEvent.ToolEnd -> e.sessionId
+                    else -> ""
+                }
+                if (sid.isNotBlank()) {
+                    foldInFlightEvent(inFlightBySession[sid], e, ::nextMsgId, System.currentTimeMillis())
+                        ?.let { inFlightBySession[sid] = it }
+                    if (_state.value.sessions.firstOrNull { it.id == sid }?.busy != true) {
+                        _state.update { s ->
+                            s.applySessions(
+                                s.sessions.map { if (it.id == sid) it.copy(busy = true) else it },
+                            )
+                        }
+                    }
+                }
+            }
+
+            is CoreEvent.StreamReset -> {
+                inFlightBySession.remove(e.sessionId)
+            }
+
+            is CoreEvent.Failure -> {
+                inFlightBySession.remove(e.sessionId)
+                val title = _state.value.sessions.firstOrNull { it.id == e.sessionId }?.title.orEmpty()
+                _state.update { s ->
+                    s.applySessions(
+                        s.sessions.map { if (it.id == e.sessionId) it.copy(busy = false) else it },
+                    )
+                }
+                toast(
+                    trf("后台会话「{0}」出错：{1}", title.ifBlank { tr("新建会话") }, e.message),
+                    isError = true,
+                )
+            }
+
+            is CoreEvent.Warning -> {
+                toast(e.message, isError = false)
+            }
+
+            else -> Unit
         }
     }
 
@@ -641,29 +739,72 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         }
         when (event) {
             is CoreEvent.Ready -> {
+                if (event.workspace.isNotBlank()) {
+                    kernelWorkspace = event.workspace
+                }
+                inFlightBySession.keys.retainAll(event.runningSessions)
                 _state.update { st ->
                     val sessions = event.sessions.ifEmpty { st.sessions }
+                    val synced = mergeRunningSessions(sessions, event.runningSessions)
+                    val curRunning = st.currentSessionId.isNotBlank() && st.currentSessionId in event.runningSessions
                     st.copy(
                         connected = true,
+                        running = curRunning,
+                        pendingStage = if (curRunning) st.pendingStage else "",
                         // ready 帧自带会话与配置；老内核 payload 为空则退回主动拉
                         modelName = event.model.ifEmpty { st.modelName },
-                    ).applySessions(mergeBusy(sessions, st.sessions))
+                    ).applySessions(synced)
                 }
                 if (_state.value.sessions.isEmpty()) transport?.listSessions()
                 // 项目名/最近会话顺序以 REST 为准补一次（ready 只带会话，不带 workspace_names 的完整表）
                 refreshWorkspaces()
-                // 冷启动兜底：没有恢复到会话（首次启动）时打开最近一条，
-                // 别让用户落地到空白新对话。只做一次 —— 之后这是用户自己的选择；
-                // 恢复到的会话由 Link 分支的 loadSession 负责（见 onEvent.Link）。
+                val curSid = _state.value.currentSessionId
+                val curMissing = curSid.isNotBlank() &&
+                    event.sessions.isNotEmpty() &&
+                    event.sessions.none { it.id == curSid } &&
+                    curSid !in event.runningSessions
+                if (curMissing) {
+                    _state.update { it.copy(currentSessionId = "") }
+                }
+                val activeSid = _state.value.currentSessionId
                 if (!didColdStartLoad) {
                     didColdStartLoad = true
-                    if (_state.value.currentSessionId.isBlank()) {
-                        _state.value.sessions.firstOrNull()?.let { transport?.loadSession(it.id) }
+                    if (activeSid.isBlank()) {
+                        _state.value.sessions.firstOrNull()?.let { requestLoadSession(it.id) }
                     } else {
                         transport?.pullTodos()
+                        if (activeSid in event.runningSessions) {
+                            val lastSeq = transport?.lastSeqFor(activeSid) ?: 0L
+                            if (lastSeq > 0L) {
+                                transport?.replay(activeSid, lastSeq)
+                            } else {
+                                requestLoadSession(activeSid)
+                            }
+                        }
                     }
+                } else if (activeSid.isNotBlank()) {
+                    if (activeSid in event.runningSessions) {
+                        val lastSeq = transport?.lastSeqFor(activeSid) ?: 0L
+                        if (lastSeq > 0L) {
+                            transport?.replay(activeSid, lastSeq)
+                        } else {
+                            requestLoadSession(activeSid)
+                        }
+                    } else {
+                        requestLoadSession(activeSid)
+                    }
+                } else if (curMissing) {
+                    _state.value.sessions.firstOrNull()?.let { requestLoadSession(it.id) }
                 }
             }
+
+            is CoreEvent.ReplayGap -> {
+                if (event.sessionId.isNotBlank() && event.sessionId == _state.value.currentSessionId) {
+                    requestLoadSession(event.sessionId)
+                }
+            }
+
+            is CoreEvent.ReplayDone -> Unit
 
             is CoreEvent.Link -> {
                 if (event.connected) {
@@ -672,10 +813,10 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     if (_state.value.kernelConfig == null && boundPort > 0) {
                         initKernelApi(boundPort)
                     }
-                    // 断线期间内核可能已推进/截断历史；重连后用 load_session 的
-                    // history 快照重建当前视图，不能拿断线前的 UI 当真相。
+                    // 重连恢复交给紧随其后的 Ready 帧按 running_sessions + lastSeq 决定走 replay 还是 load_session；
+                    // 仅冷启动前（didColdStartLoad == false）提前拉一次历史，减少首屏等待。
                     val sid = _state.value.currentSessionId
-                    if (sid.isNotBlank()) transport?.loadSession(sid)
+                    if (!didColdStartLoad && sid.isNotBlank()) requestLoadSession(sid)
                 } else {
                     _state.update {
                         it.copy(
@@ -697,7 +838,29 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
 
             is CoreEvent.SessionClaimed -> {
+                val awaitingNew = newSessionGate != null
+                if (!shouldClaimSession(event.sessionId, _state.value.currentSessionId, awaitingNew)) {
+                    // 并发后台会话广播的 session 帧：不切换前台视图，仅确保会话列表里有该条目
+                    if (event.sessionId.isNotBlank() && _state.value.sessions.none { it.id == event.sessionId }) {
+                        _state.update { st ->
+                            st.applySessions(
+                                listOf(
+                                    com.hxy.codeforge.model.SessionItem(
+                                        id = event.sessionId,
+                                        title = event.title.ifBlank { tr("新建会话") },
+                                        updatedAt = System.currentTimeMillis(),
+                                        busy = false,
+                                        workspace = st.currentWorkspace,
+                                        workspaceName = st.currentWorkspaceName,
+                                    ),
+                                ) + st.sessions,
+                            )
+                        }
+                    }
+                    return
+                }
                 if (event.sessionId != _state.value.currentSessionId) {
+                    snapshotCurrentInFlight()
                     awaitingEditRerun = false
                 }
                 _state.update { it.foldSessionClaimed(event.sessionId, event.title, System.currentTimeMillis()) }
@@ -706,43 +869,63 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 // 说明本次 new_session 已经落定：等它的发送队列可以继续
                 newSessionGate?.complete(event.sessionId)
                 newSessionGate = null
-                applySessionSpace(event.sessionId)
+                // 不再在此处调 applySessionSpace：内核每轮启动都会先 acquireWorkspace 再发 session 帧，
+                // 在此二次 POST /api/workspace 会固定撞上 409 工作区正在使用。
             }
 
             is CoreEvent.Sessions -> _state.update { it.foldSessions(event.items, System.currentTimeMillis()) }
 
             is CoreEvent.History -> {
+                if (!shouldAcceptHistory(event.sessionId, _state.value.currentSessionId, awaitingHistoryFor)) {
+                    return
+                }
+                if (awaitingHistoryFor == event.sessionId) {
+                    awaitingHistoryFor = null
+                }
                 // 切会话（含重连后的快照重建）视作新的回合边界：@plan 标记不能跨会话残留
                 planPending = false
                 // 压缩提示同理：新会话的越线判断要重新算一次
                 compressStartShown = false
-                // 历史帧是会话确立的另一条权威路径：传输层必须与界面同 id
-                transport?.setCurrentSession(event.sessionId)
                 val sessionChanged = _state.value.currentSessionId.isNotBlank() &&
                     _state.value.currentSessionId != event.sessionId
+                if (sessionChanged) {
+                    snapshotCurrentInFlight()
+                }
+                // 历史帧是会话确立的另一条权威路径：传输层必须与界面同 id
+                transport?.setCurrentSession(event.sessionId)
                 val keepEditRunning = awaitingEditRerun && !sessionChanged
                 awaitingEditRerun = false
+                val targetBusy = _state.value.sessions.firstOrNull { it.id == event.sessionId }?.busy == true
+                if (!targetBusy) {
+                    inFlightBySession.remove(event.sessionId)
+                }
+                val inFlight = if (targetBusy) inFlightBySession[event.sessionId] else null
+                val stillRunning = keepEditRunning || targetBusy
                 // 空历史防抖：claim 过程推回的空 history 不应覆盖已发送的乐观消息，防止界面切回问候页抖动
                 val wouldWipe = event.messages.isEmpty() &&
+                    inFlight == null &&
                     _state.value.currentSessionId == event.sessionId &&
                     _state.value.messages.isNotEmpty()
                 if (!wouldWipe) {
+                    val stripped = event.messages.map { m ->
+                        if (m.role == com.hxy.codeforge.model.MsgRole.User) {
+                            m.copy(text = stripInjectedText(m.text))
+                        } else {
+                            m
+                        }
+                    }
+                    val mergedMessages = mergeInFlightMessage(stripped, inFlight)
                     _state.update {
                         it.copy(
                             currentSessionId = event.sessionId,
                             title = event.title,
-                            // 内核把上行文本原样存进历史，回放时整段替换消息列表 ——
-                            // 注入的能力说明与元素布局会跟着漏回气泡。
-                            // 这里按标记切掉，只留用户自己写的那部分。
-                            messages = event.messages.map { m ->
-                                if (m.role == com.hxy.codeforge.model.MsgRole.User) {
-                                    m.copy(text = stripInjectedText(m.text))
-                                } else {
-                                    m
-                                }
+                            messages = mergedMessages,
+                            running = stillRunning,
+                            pendingStage = when {
+                                keepEditRunning -> it.pendingStage
+                                targetBusy && inFlight == null -> tr("正在处理中…")
+                                else -> ""
                             },
-                            running = keepEditRunning,
-                            pendingStage = if (keepEditRunning) it.pendingStage else "",
                             approvals = emptyList(),
                             // 切到另一会话时必须清空上一会话遗留的编辑态与检查点，
                             // 防止 EditPromptBar 与 editBack 串台污染目标会话。
@@ -753,10 +936,6 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                             editableAnchors = if (sessionChanged) emptyList() else it.editableAnchors,
                             checkpoints = if (sessionChanged) emptyList() else it.checkpoints,
                             resumeBack = if (sessionChanged) -1 else it.resumeBack,
-                            // 不要在这里清 banner：history 会在本机动作后几十毫秒内到达
-                            // （重连快照、会话确立），把刚弹出的「导入失败」「保存失败」
-                            // 一起抹掉，用户看到的就是「点了没反应」。一次性提示由
-                            // ToastHost 自己按 2s / 3.2s 消退（见 P-058）。
                             subagents = emptyList(),
                         ).applySessions(it.sessions)
                     }
@@ -769,6 +948,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             is CoreEvent.Busy -> _state.update { it.foldBusy(event.sessionId) }
 
             is CoreEvent.Idle -> {
+                inFlightBySession.remove(event.sessionId)
                 awaitingEditRerun = false
                 // @plan 回合结束：把最后一条助手正文装进操作面板。
                 // 只认本轮（planPending 由 send 置位），普通回合不弹。
@@ -794,10 +974,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
 
             is CoreEvent.StreamReset -> {
-                // edit 帧：内核已把历史截断，随后会补一帧 history 权威快照重建视图。
-                // 旧实现只补换行保留「段间分隔」，现在段序才是渲染依据 ——
-                // 必须把在途消息的 segments 清空，否则截断前的旧段会拼在重跑内容前面
-                // （表现为编辑重发后消息「渲染两次」）。text 仍保留，旧渲染不受影响。
+                inFlightBySession.remove(event.sessionId)
                 planPending = false
                 _state.update { s ->
                     val msgs = s.messages.map { m ->
@@ -919,11 +1096,9 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
 
             is CoreEvent.Failure -> {
+                val targetSid = event.sessionId.ifBlank { _state.value.currentSessionId }
+                inFlightBySession.remove(targetSid)
                 awaitingEditRerun = false
-                // 限流 / 网络类失败要留一个「重试」入口：内核在 llm 层已经自动退避重试过
-                // （429 无 RPM 时每次等 10 秒 ×5 次），仍然失败说明窗口没滑出来。
-                // 这时只弹一条 2 秒就消失的气泡，用户看到的就是「卡了一会儿然后断了」，
-                // 既不知道发生过重试，也没有继续的办法。
                 val retryable = listOf(
                     "限流", "429", "超时", "timeout", "网络", "连接", "断开", "上游",
                 ).any { event.message.contains(it, ignoreCase = true) }
@@ -934,7 +1109,15 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 } else {
                     Banner(event.message, isError = true, retryable = retryable)
                 }
-                _state.update { it.foldFailure(errBanner) }
+                _state.update { st ->
+                    val folded = st.foldFailure(errBanner, targetSid)
+                    if (event.message.contains("会话不存在") && targetSid == st.currentSessionId) {
+                        if (awaitingHistoryFor == targetSid) awaitingHistoryFor = null
+                        folded.copy(currentSessionId = "")
+                    } else {
+                        folded
+                    }
+                }
                 PhoneTaskController.markTurnCompleted()
             }
 
@@ -1043,7 +1226,10 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         }
         // 上行文本 = 用户的话 + 元素布局信息 + 能力说明；气泡文本仍是用户原话。
         val wireText = buildWireText(trimmed, _state.value.attachedElements)
-        enqueueSend(PendingSend(wireText, attachments, bubbleText))
+        // 若正在新建会话（newSessionGate != null），目标 id 留空交由 awaitSession 等新 id；
+        // 否则在此刻立即锁定当前会话 id，防止异步上传期间切会话导致串台。
+        val lockedSid = if (newSessionGate != null) "" else _state.value.currentSessionId
+        enqueueSend(PendingSend(wireText, attachments, bubbleText, lockedSid))
     }
 
     /**
@@ -1071,28 +1257,45 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             newSessionGate != null || _state.value.currentSessionId.isBlank() -> tr("正在准备会话…")
             else -> tr("正在连接模型，等待响应…")
         }
-        val bubbleId = "m-${seq.incrementAndGet()}"
-        _state.update { s ->
-            s.copy(
-                banner = null,
-                pendingStage = initialStage,
-                messages = s.messages + ChatMessage(
-                    id = bubbleId,
-                    role = MsgRole.User,
-                    // 纯附件消息在气泡里给出可见文案，正文里仍是原始文本
-                    text = req.bubbleText,
-                    attachments = req.attachments,
-                    time = System.currentTimeMillis(),
-                ),
-            )
+        val needAwaitSession = req.targetSessionId.isBlank()
+        if (needAwaitSession) {
+            _state.update { it.copy(banner = null, pendingStage = initialStage) }
         }
-        val sid = awaitSession(t) ?: run {
+        val sid = req.targetSessionId.takeIf { it.isNotBlank() } ?: awaitSession(t) ?: run {
             _state.update { it.copy(pendingStage = "") }
             return
         }
-        // 附件路径相对工作区解析，须先完成工作区切换再上传，保证内核与 UI 归属一致
+        val bubbleId = "m-${seq.incrementAndGet()}"
+        val userBubble = ChatMessage(
+            id = bubbleId,
+            role = MsgRole.User,
+            // 纯附件消息在气泡里给出可见文案，正文里仍是原始文本
+            text = req.bubbleText,
+            attachments = req.attachments,
+            time = System.currentTimeMillis(),
+        )
+        // 先等会话落定再写入乐观气泡，避免新会话 SessionClaimed 的 foldSessionClaimed 清空刚插入的气泡。
+        if (_state.value.currentSessionId == sid) {
+            _state.update { s ->
+                s.copy(
+                    banner = null,
+                    pendingStage = if (s.connected) tr("正在连接模型，等待响应…") else initialStage,
+                    messages = s.messages + userBubble,
+                )
+            }
+        }
+        // 附件路径相对工作区解析，须先完成工作区校验/切换再上传，保证内核与 UI 归属一致；
+        // 若跨项目切换确实被拒，中止发送并回滚乐观气泡，绝不盲发给错工作区。
         val workspaceDir = java.io.File(resolveSessionWorkspacePath(sid))
-        applySessionSpaceNow(sid)
+        if (!applySessionSpaceNow(sid)) {
+            _state.update { s ->
+                s.copy(
+                    pendingStage = if (s.currentSessionId == sid) "" else s.pendingStage,
+                    messages = s.messages.filterNot { it.id == bubbleId },
+                )
+            }
+            return
+        }
         if (PhoneControlPrefs.config.value.masterEnabled) {
             withContext(Dispatchers.IO) {
                 PhoneSkillDeployer.sync(workspaceDir.absolutePath, true)
@@ -1103,11 +1306,16 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 syncPhoneControlPluginNow()
             }
         }
-        if (req.attachments.isNotEmpty()) {
+        if (req.attachments.isNotEmpty() && _state.value.currentSessionId == sid) {
             _state.update { it.copy(pendingStage = tr("正在上传附件…")) }
         }
-        val outcome = uploadAttachments(req.attachments, workspaceDir) ?: run {
-            _state.update { it.copy(pendingStage = "") }
+        val outcome = uploadAttachments(req.attachments, workspaceDir, sid) ?: run {
+            _state.update { s ->
+                s.copy(
+                    pendingStage = if (s.currentSessionId == sid) "" else s.pendingStage,
+                    messages = s.messages.filterNot { it.id == bubbleId },
+                )
+            }
             return
         }
         if (outcome.bubbleAttachments != req.attachments && outcome.bubbleAttachments.isNotEmpty()) {
@@ -1142,9 +1350,20 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
             appendNoteBeforeInjectedMarkers(req.text, note)
         }
-        _state.update { it.copy(pendingStage = tr("已发送，正在等待模型响应…")) }
-        t.setCurrentSession(sid)
-        t.sendMessage(wireText, outcome.wireAttachments)
+        if (_state.value.currentSessionId == sid) {
+            _state.update { it.copy(pendingStage = tr("已发送，正在等待模型响应…")) }
+        }
+        val sent = t.sendMessageTo(sid, wireText, outcome.wireAttachments)
+        if (!sent) {
+            _state.update { s ->
+                s.copy(
+                    pendingStage = if (s.currentSessionId == sid) "" else s.pendingStage,
+                    messages = s.messages.filterNot { it.id == bubbleId },
+                    banner = Banner(tr("连接尚未就绪，稍等一下再试"), isError = true, retryable = true),
+                )
+            }
+            return
+        }
         // 元素已经随这条消息走了 —— 清掉待发列表，输入卡上的 chip 一并消失。
         // 序号不复用：历史里的「元素1」还得指着同一个东西。
         _state.update { s -> s.copy(attachedElements = emptyList()) }
@@ -1191,21 +1410,33 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         newSessionGate = gate
         val a = api
         val st = _state.value
-        // 内核启动自带 `-workdir <filesDir>/workspace`，所以 kernelConfig?.workDir 几乎总是非空；
-        // 旧条件多判了 `kernelConfig?.workDir.isNullOrBlank()` 会导致「未选工作区时直接新建对话」
-        // 从来不切进私有空间（inbox），会话落错目录。只要没选工作区且没有会话在跑，就落到私有空间。
-        if (a != null && st.currentWorkspace.isBlank() && !st.sessions.any { it.busy }) {
+        // 未选工作区时落到应用私有空间（inbox）；内核已支持会话级工作区隔离，不因其它会话在跑而跳过。
+        if (a != null && st.currentWorkspace.isBlank()) {
             val root = EnvKit.inboxSpace(getApplication()).absolutePath
             installBuiltinSkills(root)
-            when (val r = a.setWorkspace(root)) {
-                is KernelApi.ApiResult.Ok -> _state.update {
+            if (kernelWorkspace.isBlank()) {
+                (a.currentWorkspace() as? KernelApi.ApiResult.Ok)?.value
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { kernelWorkspace = it }
+            }
+            if (sameWorkspacePath(root, kernelWorkspace)) {
+                _state.update {
                     it.copy(currentWorkspace = root, currentWorkspaceName = tr("应用私有空间"))
                 }
+            } else {
+                when (val r = a.setWorkspace(root)) {
+                    is KernelApi.ApiResult.Ok -> {
+                        kernelWorkspace = root
+                        _state.update {
+                            it.copy(currentWorkspace = root, currentWorkspaceName = tr("应用私有空间"))
+                        }
+                    }
 
-                is KernelApi.ApiResult.Err -> {
-                    newSessionGate = null
-                    _state.update { it.copy(banner = Banner(r.message, isError = true)) }
-                    return null
+                    is KernelApi.ApiResult.Err -> {
+                        newSessionGate = null
+                        _state.update { it.copy(banner = Banner(r.message, isError = true)) }
+                        return null
+                    }
                 }
             }
         }
@@ -1236,6 +1467,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     private suspend fun uploadAttachments(
         paths: List<String>,
         workspaceDir: java.io.File,
+        sessionId: String = "",
     ): UploadOutcome? {
         if (paths.isEmpty()) return UploadOutcome(emptyList(), emptyList(), emptyList())
         val a = api ?: run {
@@ -1281,7 +1513,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 if (!fallbackDirectImport(f, EnvKit.formatFileSize(size))) return null
                 continue
             }
-            when (val r = a.uploadFile(f)) {
+            when (val r = a.uploadFile(f, sessionId)) {
                 is KernelApi.ApiResult.Ok -> {
                     wireAttachments += r.value
                     bubbleAttachments += r.value

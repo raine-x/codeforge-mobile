@@ -11,7 +11,9 @@ Kotlin + Compose（无 XML 布局），内核以预编译 `libcodeforge.so` 独�
 
 ```
 CodeForgeAPP/
-├── README.md / README_ZH.md / README_EN.md   门面 / 中文详版 / 英文详版
+├── README.md                                 主门面文档（仅主 README 留在根目录）
+├── docs/                                     对外文档（README_ZH.md / README_EN.md / 方案文档）与统一媒体目录（docs/media/）
+├── person/                                   个人文档与草稿（已加入 .gitignore，不进版本库）
 ├── LICENSE / COPYING                         GNU GPL v3.0 + 商业授权双许可 + 第三方组件清单（2653603072@qq.com）
 ├── AGENTS.md · 工作进程.md · 改动历史.md       三份记录（见第 4 节）
 ├── docs/android-native-plan.md               方案与架构（不属于三份记录）
@@ -24,6 +26,9 @@ CodeForgeAPP/
   材料在仓库外 `D:\code\CodeForgeAPP-private\`；内核原仓库在 `C:\Users\26536\Desktop\Code\CodeForge-GO`。
   **未经确认不得把源码/构建材料重新引入本仓库**，也不得改上面两个外部源码仓库。
 - **包名 `com.hxy.codeforge`**：Kotlin 包、namespace、applicationId、JNI 符号、proguard keep 五处同步（P-047）。
+- **禁止引入密钥、依赖源与个人配置**：严禁将任何密钥、外部依赖源（如 `source/`、`OpenRender/` 或第三方源码克隆）以及个人本地配置（如 `local.properties`、私有签名文件、明文密钥配置）引入本仓库。
+- **文档与媒体目录规范**：仅主 `README.md` 留在仓库根目录，其余对外文档放 `docs/`，所有被引用的 GIF / PNG 等媒体资源统一放 `docs/media/`；个人文档与本地草稿统一放 `person/` 并加入 `.gitignore`。
+- **清理旧版本产物与构建垃圾**：编译新版本后，必须立即删除旧版本的安装包（如旧版 `.apk`/`.aab`）、旧版 `jniLibs` 备份与构建垃圾。
 - **未经确认不删除文件/目录**（尤其仓库外的用户数据）；不执行与任务无关的破坏性操作。
 
 ---

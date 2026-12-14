@@ -31,12 +31,23 @@ internal object CoreFrames {
         }
 
         reg("ready") { c ->
+            val cfg = c.o.optJSONObject("config")
+            val running = c.o.optJSONArray("running_sessions")?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i).trim()
+                        if (id.isNotEmpty()) add(id)
+                    }
+                }
+            } ?: emptySet()
             CoreEvent.Ready(
                 sessions = parseSessions(c.o.optJSONArray("sessions") ?: JSONArray()),
                 tools = c.o.optJSONArray("tools")?.let { arr ->
                     buildList { for (i in 0 until arr.length()) add(arr.optString(i)) }
                 } ?: emptyList(),
-                model = c.o.optJSONObject("config")?.optString("display_name").orEmpty(),
+                model = cfg?.optString("display_name").orEmpty(),
+                runningSessions = running,
+                workspace = cfg?.optString("work_dir").orEmpty(),
             )
         }
 
@@ -159,7 +170,7 @@ internal object CoreFrames {
         }
 
         reg("rewind") { c ->
-            val r = c.o.optJSONObject("rewind")
+            val r = c.o.optJSONObject("rewind") ?: c.o.optJSONObject("result")
             val restored = r?.optInt("restored", 0) ?: 0
             val deleted = r?.optInt("deleted", 0) ?: 0
             val failed = r?.optInt("failed", 0) ?: 0
@@ -258,8 +269,31 @@ internal object CoreFrames {
             )
         }
 
-        reg("error") { c -> CoreEvent.Failure(c.o.optString("error", "未知错误")) }
-        reg("warn") { c -> CoreEvent.Warning(c.o.optString("error", "请求过于频繁，稍后重试")) }
+        // 保留原始帧上的 session_id（不回退 currentSession），后台会话报错才能被准确分流，不杀死前台运行态。
+        reg("error") { c ->
+            CoreEvent.Failure(
+                message = c.o.optString("error", "未知错误"),
+                sessionId = c.o.optString("session_id"),
+            )
+        }
+        reg("warn") { c ->
+            CoreEvent.Warning(
+                message = c.o.optString("error", "请求过于频繁，稍后重试"),
+                sessionId = c.o.optString("session_id"),
+            )
+        }
+        reg("replay_gap") { c ->
+            CoreEvent.ReplayGap(
+                sessionId = c.o.optString("session_id"),
+                latestSeq = c.o.optLong("latest_seq", 0L),
+            )
+        }
+        reg("replay_done") { c ->
+            CoreEvent.ReplayDone(
+                sessionId = c.o.optString("session_id"),
+                latestSeq = c.o.optLong("latest_seq", 0L),
+            )
+        }
     }
 
     val knownTypes: Set<String> get() = parsers.keys
