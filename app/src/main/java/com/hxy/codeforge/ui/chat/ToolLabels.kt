@@ -39,6 +39,27 @@ fun toolLabel(name: String?, input: String?): String {
         "run_command", "run" -> if (shown.isNotEmpty()) trf("运行 {0}", shown) else tr("运行了命令")
         "read" -> if (named.isNotEmpty()) trf("读取了文件 {0}", named) else tr("读取了文件")
         "write" -> if (named.isNotEmpty()) trf("创建 {0}", named) else tr("创建了文件")
+        "edit_image" -> {
+            val firstOp = jsonString(body, "op").orEmpty().lowercase()
+            val action = when (firstOp) {
+                "info" -> tr("读取图片信息")
+                "selective" -> tr("局部控制点划区调色")
+                "region_grade" -> tr("蒙版划区调色")
+                "tune" -> tr("全局光影调色")
+                "hsl" -> tr("HSL 分区调色")
+                "curves" -> tr("曲线影调塑形")
+                "details" -> tr("细节结构与锐化")
+                "vignette" -> tr("调整暗角")
+                "filter" -> tr("应用滤镜预设")
+                "crop" -> tr("裁剪图片")
+                "resize" -> tr("缩放图片")
+                "rotate" -> tr("旋转图片")
+                "blur" -> tr("模糊处理")
+                "mosaic" -> tr("打码处理")
+                else -> tr("精修图片")
+            }
+            if (named.isNotEmpty()) "$action $named" else action
+        }
         "save_memory" -> tr("保存了记忆")
         "todo_write" -> tr("更新了任务清单")
 
@@ -117,13 +138,25 @@ fun toolLabel(name: String?, input: String?): String {
             if (target.isNotEmpty()) "$act「${target.take(24)}」" else trf("{0}屏幕位置", act)
         }
         "ui_gesture" -> {
-            val act = when (jsonString(body, "action").orEmpty().lowercase()) {
-                "drag" -> tr("拖拽")
-                "scroll" -> tr("滚动")
-                else -> tr("滑动")
+            val rawAct = jsonString(body, "action").orEmpty().lowercase()
+            when (rawAct) {
+                "scroll_to" -> {
+                    val needle = jsonString(body, "target_text").orEmpty()
+                        .ifEmpty { jsonString(body, "content_desc").orEmpty() }
+                    if (needle.isNotEmpty()) trf("滚动查找 {0}", needle.take(24)) else tr("滚动查找目标")
+                }
+                "pinch" -> tr("双指缩放")
+                "seek" -> tr("拖动滑块")
+                else -> {
+                    val act = when (rawAct) {
+                        "drag" -> tr("拖拽")
+                        "scroll" -> tr("滚动")
+                        else -> tr("滑动")
+                    }
+                    val dir = jsonString(body, "direction").orEmpty()
+                    if (dir.isNotEmpty()) trf("向 {0} {1}", dir, act) else trf("{0}屏幕", act)
+                }
             }
-            val dir = jsonString(body, "direction").orEmpty()
-            if (dir.isNotEmpty()) trf("向 {0} {1}", dir, act) else trf("{0}屏幕", act)
         }
         "ui_input" -> when (jsonString(body, "action").orEmpty().lowercase()) {
             "clear" -> tr("清空输入框")
@@ -151,6 +184,8 @@ fun toolLabel(name: String?, input: String?): String {
                 .ifEmpty { jsonString(body, "package_name").orEmpty() }
             when (jsonString(body, "action").orEmpty().lowercase()) {
                 "list", "find" -> if (app.isNotEmpty()) trf("查找应用 {0}", app) else tr("读取已安装应用")
+                "open_uri" -> tr("通过链接直达应用")
+                "extract_apk" -> if (app.isNotEmpty()) trf("提取安装包 {0}", app) else tr("提取应用安装包")
                 "close" -> if (app.isNotEmpty()) trf("关闭应用 {0}", app) else tr("关闭当前应用")
                 "switch" -> if (app.isNotEmpty()) trf("切换到 {0}", app) else tr("切换应用")
                 else -> if (app.isNotEmpty()) trf("打开应用 {0}", app) else tr("打开应用")
@@ -162,10 +197,14 @@ fun toolLabel(name: String?, input: String?): String {
                 "brightness" -> tr("屏幕亮度")
                 "rotation" -> tr("自动旋转")
                 "dnd" -> tr("勿扰模式")
+                "screen_timeout" -> tr("休眠时长")
                 "wifi", "wi-fi" -> "Wi-Fi"
                 "bluetooth" -> tr("蓝牙")
                 "hotspot" -> tr("个人热点")
                 "location" -> tr("定位服务")
+                "nfc" -> "NFC"
+                "airplane" -> tr("飞行模式")
+                "battery_saver" -> tr("省电模式")
                 else -> tr("系统设置")
             }
             when (jsonString(body, "action").orEmpty().lowercase()) {
@@ -223,6 +262,32 @@ fun toolLabel(name: String?, input: String?): String {
             else -> tr("执行通讯操作")
         }
         "device_status" -> tr("查询手机设备状态")
+        "net_traffic_inspect" -> when (jsonString(body, "action").orEmpty().lowercase()) {
+            "start_capture" -> {
+                val target = jsonString(body, "app_name").orEmpty()
+                    .ifEmpty { jsonString(body, "package_name").orEmpty() }
+                if (target.isNotEmpty()) trf("启动流量捕获：{0}", target.take(24)) else tr("申请并启动流量捕获")
+            }
+            "stop_capture" -> tr("停止流量分析 VPN")
+            "request_keepalive" -> tr("申请系统后台保活")
+            "list_flows" -> tr("读取脱敏流量列表")
+            "wait_flows" -> {
+                val target = jsonString(body, "app_query").orEmpty()
+                    .ifEmpty { jsonString(body, "app_name").orEmpty() }
+                    .ifEmpty { jsonString(body, "host_query").orEmpty() }
+                    .ifEmpty { jsonString(body, "path_query").orEmpty() }
+                if (target.isNotEmpty()) trf("实时抓取 {0} 流量", target.take(24)) else tr("实时等待抓取流量")
+            }
+            "set_target_apps" -> {
+                val target = jsonString(body, "app_name").orEmpty()
+                    .ifEmpty { jsonString(body, "package_name").orEmpty() }
+                if (target.isNotEmpty()) trf("切换监测目标：{0}", target.take(24)) else tr("切换流量监测目标应用")
+            }
+            "domain_stats" -> tr("汇总外联域名统计")
+            "flow_detail" -> tr("查看单条流量详情")
+            "export_report" -> tr("导出流量分析报告")
+            else -> tr("检查只读流量分析状态")
+        }
         "task_control" -> tr("更新手机操控任务状态")
         "app_skill" -> when (jsonString(body, "action").orEmpty().lowercase()) {
             "get" -> {

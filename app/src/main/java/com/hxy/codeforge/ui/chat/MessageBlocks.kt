@@ -1683,9 +1683,16 @@ internal fun AttachmentFileChip(path: String) {
     }
 }
 
-/** 全屏位图查看器：点任意处关闭（缩放手势交给系统图库级实现，本期从简）。 */
+/** 全屏位图查看器：点空白处关闭，右上角支持一键进入 Snapseed 级暗房精修。 */
 @Composable
-internal fun FullscreenBitmapViewer(bitmap: android.graphics.Bitmap, onClose: () -> Unit) {
+internal fun FullscreenBitmapViewer(
+    bitmap: android.graphics.Bitmap,
+    sourceFile: java.io.File? = null,
+    onClose: () -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var editedTip by remember { mutableStateOf<String?>(null) }
+
     Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             modifier = Modifier
@@ -1697,10 +1704,69 @@ internal fun FullscreenBitmapViewer(bitmap: android.graphics.Bitmap, onClose: ()
             Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = tr("全屏查看"),
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth(),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
             )
+            // 顶栏精修入口：直接进入零依赖局部划区调色编辑器
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 38.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Clay.copy(alpha = 0.92f))
+                        .clickable { editing = true }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = tr("精修"),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = tr("关闭"),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            editedTip?.let { tip ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 36.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(text = tip, color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
+    }
+
+    if (editing) {
+        com.hxy.codeforge.ui.imageeditor.ImageEditorDialog(
+            sourceFile = sourceFile?.takeIf { it.isFile },
+            sourceBitmap = if (sourceFile?.isFile == true) null else bitmap,
+            onDismiss = { editing = false },
+            onSaved = { savedFile, _ ->
+                editedTip = trf("已保存：{0}", savedFile.name)
+            },
+            canAttachToChat = false,
+        )
     }
 }
 
@@ -1709,13 +1775,14 @@ internal fun FullscreenBitmapViewer(bitmap: android.graphics.Bitmap, onClose: ()
 internal fun FullscreenImageViewer(path: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val root = LocalAttachmentRoot.current
+    val localFile = remember(path, root) { attachmentFile(ctx, path, root) }
     var bmp by remember(path, root) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var svgText by remember(path, root) { mutableStateOf<String?>(null) }
     LaunchedEffect(path, root) {
         if (isSvgPathOrDataUri(path)) {
             svgText = loadMediaSvg(ctx, path, root)
         } else if (path.isImagePath()) {
-            bmp = withContext(Dispatchers.IO) { decodeThumb(attachmentFile(ctx, path, root), 2048) }
+            bmp = withContext(Dispatchers.IO) { decodeThumb(localFile, 2048) }
         }
     }
     Box(Modifier) {
@@ -1728,7 +1795,7 @@ internal fun FullscreenImageViewer(path: String, onClose: () -> Unit) {
                 onClose = onClose,
             )
         } else if (b != null) {
-            FullscreenBitmapViewer(b, onClose)
+            FullscreenBitmapViewer(bitmap = b, sourceFile = localFile.takeIf { it.isFile }, onClose = onClose)
         } else {
             // 非图片或解码失败：文件片 + 关闭
             Dialog(onDismissRequest = onClose) {

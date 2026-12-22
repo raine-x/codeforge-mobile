@@ -216,6 +216,7 @@ fun FileManagerSheet(
     var showNewFolder by remember { mutableStateOf(false) }
     var newFolderInput by remember { mutableStateOf("") }
     var previewState by remember { mutableStateOf<TextPreviewState?>(null) }
+    var editingImageFile by remember { mutableStateOf<File?>(null) }
     var showClearCacheConfirm by remember { mutableStateOf(false) }
 
     val currentDir = remember(currentPath, rootDir) {
@@ -758,6 +759,13 @@ fun FileManagerSheet(
                             }
                         }
                     } else {
+                        if (entry.name.isImagePath() && !isSvgPathOrDataUri(entry.name)) {
+                            DialogActionRow(tr("图片精修（划区调色 / 裁剪）"), Glyph.Edit) {
+                                val file = entry.file
+                                actionTarget = null
+                                editingImageFile = file
+                            }
+                        }
                         if (canPreviewText) {
                             DialogActionRow(tr("查看文本内容"), Glyph.CodeBrackets) {
                                 val file = entry.file
@@ -823,6 +831,25 @@ fun FileManagerSheet(
             confirmButton = {
                 TextButton(onClick = { actionTarget = null }) { Text(tr("关闭")) }
             },
+        )
+    }
+
+    // 图片暗房精修弹层
+    editingImageFile?.let { imgFile ->
+        com.hxy.codeforge.ui.imageeditor.ImageEditorDialog(
+            sourceFile = imgFile,
+            onDismiss = { editingImageFile = null },
+            onSaved = { savedFile, attachToChat ->
+                reloadSeq++
+                if (attachToChat) {
+                    onAttachToChat(savedFile)
+                    onNotify(trf("已保存并装入附件：{0}", savedFile.name), false)
+                    onDismiss()
+                } else {
+                    onNotify(trf("已保存精修图：{0}", savedFile.name), false)
+                }
+            },
+            canAttachToChat = true,
         )
     }
 
