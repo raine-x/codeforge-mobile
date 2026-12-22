@@ -110,6 +110,13 @@ object EnvKit {
                 if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
             } ?: "file"
             name = sanitizeEntryName(name, "file")
+            // 部分相册/文件管理器通过 GetContent 或分享给的 DISPLAY_NAME 缺少扩展名，按 MIME 补齐以保留图片/APK/PDF 类型识别
+            if (!name.contains('.')) {
+                val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
+                val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                    ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }
+                if (ext != null) name = "$name.$ext"
+            }
             val out = File(outboxDir(context), System.currentTimeMillis().toString() + "_" + name)
             val tmp = File(out.parentFile, out.name + ".tmp")
             try {
@@ -388,6 +395,16 @@ object EnvKit {
                 "(pip install --no-cache-dir --break-system-packages python-docx python-pptx || " +
                 "pip install --no-cache-dir --break-system-packages -i https://pypi.tuna.tsinghua.edu.cn/simple python-docx python-pptx)",
             "python3 -c \"import docx,pptx,openpyxl,reportlab,matplotlib,weasyprint\"",
+        ),
+        EnvPackage(
+            "端侧 OCR (Tesseract 中英)",
+            "apk add --no-cache tesseract-ocr tesseract-ocr-data-chi_sim tesseract-ocr-data-eng",
+            "tesseract --version",
+        ),
+        EnvPackage(
+            "ADB 调试工具 (android-tools)",
+            "apk add --no-cache android-tools",
+            "adb version",
         ),
     )
 

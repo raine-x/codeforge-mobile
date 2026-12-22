@@ -13,9 +13,15 @@ import java.util.zip.ZipInputStream
 object BuiltinSkills {
 
     private const val ASSET = "builtin-skills.zip"
-    internal const val VERSION = "4"
+    internal const val VERSION = "5"
     private const val SKILLS_SUBDIR = ".codeforge/skills"
     private const val MARKER = "builtin.version"
+    internal val RETIRED_SLUGS = setOf(
+        "crypto-unpack",
+        "fullstack-dev",
+        "ios-application-dev",
+        "shader-dev",
+    )
 
     @Volatile
     private var cachedSlugs: List<String>? = null
@@ -31,6 +37,14 @@ object BuiltinSkills {
 
         val slugs = cachedSlugs ?: assetSlugs(context)?.also { cachedSlugs = it } ?: return 0
         if (slugs.isEmpty()) return 0
+
+        // 清理已退场且带有 builtin.version 标记的旧内置技能（无标记视为用户自建，绝不删除）
+        for (retired in RETIRED_SLUGS) {
+            val dir = File(root, retired)
+            if (dir.isDirectory && File(dir, MARKER).isFile) {
+                runCatching { dir.deleteRecursively() }
+            }
+        }
 
         // 高频切换工作区时若已全部同步直接短路，避免重复读取 zip
         if (slugs.all { planFor(File(root, it)) == Plan.SKIP }) return 0

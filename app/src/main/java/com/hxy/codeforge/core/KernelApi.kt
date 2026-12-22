@@ -273,13 +273,51 @@ class KernelApi(private val host: String, private val port: Int) {
 
     // 会话
 
-    /** PATCH /api/sessions：重命名 / 归档（archived=true）或取消归档。 */
-    suspend fun patchSession(id: String, title: String? = null, archived: Boolean? = null): ApiResult<Unit> =
+    /** 会话/项目置顶操作结果。 */
+    data class PinResult(
+        val pinned: Boolean,
+        val pinnedAt: Long = 0L,
+    )
+
+    /** PATCH /api/sessions：重命名 / 归档（archived=true）或取消归档 / 置顶（pinned）。 */
+    suspend fun patchSession(
+        id: String,
+        title: String? = null,
+        archived: Boolean? = null,
+        pinned: Boolean? = null,
+    ): ApiResult<Unit> =
         request("PATCH", "/api/sessions", JSONObject().apply {
             put("id", id)
             title?.let { put("title", it) }
             archived?.let { put("archived", it) }
+            pinned?.let { put("pinned", it) }
         }) { }
+
+    /** POST /api/sessions/pinned：置顶或取消置顶指定会话并触发内核 sessions 广播。 */
+    suspend fun pinSession(id: String, pinned: Boolean): ApiResult<PinResult> =
+        post(
+            "/api/sessions/pinned",
+            JSONObject().put("id", id).put("pinned", pinned),
+        ) { body ->
+            val o = JSONObject(body)
+            PinResult(
+                pinned = o.optBoolean("pinned", pinned),
+                pinnedAt = o.optLong("pinned_at", if (pinned) System.currentTimeMillis() else 0L),
+            )
+        }
+
+    /** POST /api/workspaces/pinned：置顶或取消置顶指定项目分组（空串代表未选工作区组）。 */
+    suspend fun pinWorkspace(workspace: String, pinned: Boolean): ApiResult<PinResult> =
+        post(
+            "/api/workspaces/pinned",
+            JSONObject().put("workspace", workspace).put("pinned", pinned),
+        ) { body ->
+            val o = JSONObject(body)
+            PinResult(
+                pinned = o.optBoolean("pinned", pinned),
+                pinnedAt = o.optLong("pinned_at", if (pinned) System.currentTimeMillis() else 0L),
+            )
+        }
 
     /** DELETE /api/sessions?id= */
     suspend fun deleteSession(id: String): ApiResult<Unit> =
@@ -668,6 +706,8 @@ class KernelApi(private val host: String, private val port: Int) {
                     workspace = o.optString("workspace"),
                     workspaceName = o.optString("workspace_name"),
                     archived = true,
+                    pinnedAt = o.optLong("pinned_at", 0L),
+                    workspacePinnedAt = o.optLong("workspace_pinned_at", 0L),
                 )
             }.filter { it.id.isNotEmpty() }
         }
@@ -929,20 +969,21 @@ class KernelApi(private val host: String, private val port: Int) {
         }
 
     /**
-     * PATCH /api/workspaces —— 重命名（只改显示名）/ 归档整组。
+     * PATCH /api/workspaces —— 重命名（只改显示名）/ 归档整组 / 置顶项目。
      *
-     * `archive` 在内核是 `*bool`：显式传 false 才是「恢复整组」。
-     * [archive] 传 null 表示不改归档态；[newName] 传 null 表示不改名。
+     * `archive` / `pinned` 在内核均是 `*bool`：显式传 false 才是「恢复整组 / 取消置顶」。
      */
     suspend fun patchWorkspace(
         workspace: String,
         newName: String? = null,
         archive: Boolean? = null,
+        pinned: Boolean? = null,
     ): ApiResult<Unit> =
         request("PATCH", "/api/workspaces", JSONObject().apply {
             put("workspace", workspace)
             newName?.let { put("new_name", it) }
             archive?.let { put("archive", it) }
+            pinned?.let { put("pinned", it) }
         }) { }
 
     /** DELETE /api/workspaces?workspace= —— 删除整个项目及其全部会话。 */

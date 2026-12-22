@@ -118,11 +118,15 @@ class BuiltinSkillsAssetTest {
             "elf-jni-reverse/SKILL.md",
             "elf-jni-reverse/references/elf_jni_scanner.py",
             "elf-jni-reverse/references/unicorn_arm64_harness.py",
-            "crypto-unpack/SKILL.md",
-            "crypto-unpack/references/crypto_constant_scan.py",
         )
         expected.forEach { rel ->
             assertTrue("builtin-skills.zip 缺少内置逆向资源 $rel", rel in entries)
+        }
+        listOf("crypto-unpack", "fullstack-dev", "ios-application-dev", "shader-dev").forEach { retired ->
+            assertFalse(
+                "已移除的内置技能 $retired 不应留在 builtin-skills.zip 中",
+                entries.any { it.startsWith("$retired/") },
+            )
         }
         assertFalse(
             "builtin-skills.zip 不应包含 __pycache__ 或 .pyc 缓存文件",
@@ -130,7 +134,7 @@ class BuiltinSkillsAssetTest {
         )
 
         val skills = readSkills()
-        listOf("apk-reverse", "elf-jni-reverse", "crypto-unpack").forEach { slug ->
+        listOf("apk-reverse", "elf-jni-reverse").forEach { slug ->
             val (front, _) = splitFrontmatter(skills.getValue(slug))
             val triggers = parseLikeKernel(front)["triggers"].orEmpty()
                 .split(",").map { it.trim() }

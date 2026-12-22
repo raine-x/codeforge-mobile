@@ -81,4 +81,43 @@ class CoreFramesConcurrencyTest {
         assertEquals(42L, done.latestSeq)
         assertTrue(CoreFrames.knownTypes.containsAll(setOf("replay_gap", "replay_done")))
     }
+
+    @Test
+    fun `sessions 与 ready 帧准确解析 pinned_at 与 workspace_pinned_at`() {
+        val raw = JSONObject(
+            """
+            {
+              "type": "sessions",
+              "items": [
+                {
+                  "id": "s-pinned",
+                  "title": "Pinned Task",
+                  "updated_at": 100,
+                  "workspace": "/proj/a",
+                  "workspace_name": "ProjA",
+                  "pinned_at": 1700000005000,
+                  "workspace_pinned_at": 1700000001000
+                },
+                {
+                  "id": "s-normal",
+                  "title": "Normal Task",
+                  "updated_at": 200,
+                  "workspace": "/proj/b"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val ev = CoreFrames.parse(raw, currentSession = "s-normal", nextHistoryId = nextId) as CoreEvent.Sessions
+        assertEquals(2, ev.items.size)
+        val pinned = ev.items[0]
+        assertTrue(pinned.pinned)
+        assertEquals(1700000005000L, pinned.pinnedAt)
+        assertEquals(1700000001000L, pinned.workspacePinnedAt)
+
+        val normal = ev.items[1]
+        org.junit.Assert.assertFalse(normal.pinned)
+        assertEquals(0L, normal.pinnedAt)
+        assertEquals(0L, normal.workspacePinnedAt)
+    }
 }

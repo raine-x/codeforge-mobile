@@ -51,7 +51,13 @@ data class SessionItem(
     val workspace: String = "",
     val workspaceName: String = "",
     val archived: Boolean = false,
-)
+    /** 会话置顶时间戳（Unix 毫秒，0 表示未置顶）。 */
+    val pinnedAt: Long = 0L,
+    /** 所属项目分组置顶时间戳（Unix 毫秒，0 表示未置顶）。 */
+    val workspacePinnedAt: Long = 0L,
+) {
+    val pinned: Boolean get() = pinnedAt > 0L
+}
 
 /** 侧栏项目聚合视图（按会话 [workspace] 分组生成）。 */
 data class ProjectItem(
@@ -60,7 +66,11 @@ data class ProjectItem(
     val sessionCount: Int = 0,
     val busy: Boolean = false,
     val archived: Boolean = false,
-)
+    /** 项目置顶时间戳（Unix 毫秒，0 表示未置顶）。 */
+    val pinnedAt: Long = 0L,
+) {
+    val pinned: Boolean get() = pinnedAt > 0L
+}
 
 data class TreeEntry(
     val name: String,

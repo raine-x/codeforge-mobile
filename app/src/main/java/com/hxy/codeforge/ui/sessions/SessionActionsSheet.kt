@@ -33,16 +33,14 @@ import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.SyncDialogStatusBar
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.deleteSession
+import com.hxy.codeforge.ui.pinSession
 import com.hxy.codeforge.ui.renameSession
 import com.hxy.codeforge.ui.setSessionArchived
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.undoLastWrite
 import com.hxy.codeforge.ui.common.tr
 
-/**
- * 会话长按操作弹层：重命名 / 归档 / 删除。
- * 归档与取消归档保持幂等并列，因 [SessionItem] 在弹层共用场景不区分当前分组。
- */
+/** 会话长按操作弹层：置顶 / 重命名 / 撤销 / 归档 / 删除。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionActionsSheet(
@@ -81,6 +79,15 @@ fun SessionActionsSheet(
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            ActionRow(
+                glyph = Glyph.Pin,
+                label = if (session.pinned) tr("取消置顶") else tr("置顶会话"),
+                tint = if (session.pinned) Clay else MaterialTheme.colorScheme.onSurface,
+            ) {
+                vm.pinSession(session.id, !session.pinned)
+                onDismiss()
+            }
 
             if (renaming) {
                 Column(

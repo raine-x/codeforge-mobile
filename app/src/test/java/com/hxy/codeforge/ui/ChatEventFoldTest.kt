@@ -371,4 +371,40 @@ class ChatEventFoldTest {
         )
         assertEquals(2, mergeInFlightMessage(alreadyPersisted, inFlight).size)
     }
+
+    @Test
+    fun `会话与项目置顶按 pinnedAt 倒序置前且不破坏未置顶原序`() {
+        val sessions = listOf(
+            SessionItem("s-b-1", "B1", 500L, workspace = "/proj/b", workspaceName = "B"),
+            SessionItem("s-a-1", "A1", 400L, workspace = "/proj/a", workspaceName = "A", workspacePinnedAt = 100L),
+            SessionItem(
+                "s-a-2",
+                "A2",
+                100L,
+                workspace = "/proj/a",
+                workspaceName = "A",
+                pinnedAt = 900L,
+                workspacePinnedAt = 100L,
+            ),
+            SessionItem(
+                "s-c-1",
+                "C1",
+                200L,
+                workspace = "/proj/c",
+                workspaceName = "C",
+                pinnedAt = 300L,
+                workspacePinnedAt = 800L,
+            ),
+        )
+        val st = ChatUiState(currentSessionId = "s-b-1").applySessions(sessions)
+        assertEquals(listOf("s-a-2", "s-c-1", "s-b-1", "s-a-1"), st.sessions.map { it.id })
+        assertEquals(listOf("/proj/c", "/proj/a", "/proj/b"), st.projects.map { it.workspace })
+        assertTrue(st.projects.first { it.workspace == "/proj/c" }.pinned)
+        org.junit.Assert.assertFalse(st.projects.first { it.workspace == "/proj/b" }.pinned)
+
+        // 新建未落库空会话在已置顶项目内时继承项目置顶标记，避免短暂闪烁取消置顶。
+        val claimed = st.copy(currentWorkspace = "/proj/c", currentWorkspaceName = "C")
+            .foldSessionClaimed("s-c-new", "", now = 600L)
+        assertEquals(800L, claimed.sessions.first { it.id == "s-c-new" }.workspacePinnedAt)
+    }
 }

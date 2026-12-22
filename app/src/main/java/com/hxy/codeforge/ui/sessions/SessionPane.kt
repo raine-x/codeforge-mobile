@@ -81,8 +81,10 @@ fun SessionPane(
     onOpenFiles: () -> Unit = {},
     onSelectProject: (ProjectItem) -> Unit = {},
     onProjectLongPress: (ProjectItem) -> Unit = {},
+    onTogglePinProject: (ProjectItem) -> Unit = {},
     onNewSessionInProject: (String) -> Unit = {},
     onSessionLongPress: (SessionItem) -> Unit = {},
+    onTogglePinSession: (SessionItem) -> Unit = {},
     /** 批量删除（侧栏「管理」模式下选中若干条后调用）。 */
     onDeleteSessions: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -100,6 +102,8 @@ fun SessionPane(
     val shownProjects = projects.filterNot { it.archived }
     // 归档会话一律不进侧栏（用户要求归档只留在设置页的归档管理里）
     val visible = sessions.filterNot { it.archived }
+    val pinnedSessions = visible.filter { it.pinned && matches(it.title) }
+        .sortedByDescending { it.pinnedAt }
     val projectSpaces = shownProjects.map { it.workspace }.toSet()
     // 不属于任何项目的会话（旧的「独立空间」会话、内核没带上 workspace 的历史）
     val loose = visible.filter { it.workspace !in projectSpaces }
@@ -218,6 +222,47 @@ fun SessionPane(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
+            if (!manageMode && pinnedSessions.isNotEmpty()) {
+                item(key = "__pinned_header__") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        GlyphIcon(glyph = Glyph.Pin, size = 12.dp, color = Clay, strokeWidth = 1.8.dp)
+                        Text(
+                            text = tr("已置顶"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Clay,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "${pinnedSessions.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(pinnedSessions, key = { "pinned-${it.id}" }) { session ->
+                    PinnedSessionRow(
+                        session = session,
+                        projectLabel = pinnedProjectName(session, shownProjects),
+                        selected = session.id == currentId,
+                        onClick = { onSelect(session.id) },
+                        onLongPress = { onSessionLongPress(session) },
+                        onUnpin = { onTogglePinSession(session) },
+                    )
+                }
+                item(key = "__pinned_divider__") {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
             shownProjects.forEach { project ->
                 val inProject = visible.filter { it.workspace == project.workspace && matches(it.title) }
                 val count = visible.count { it.workspace == project.workspace }
@@ -236,6 +281,7 @@ fun SessionPane(
                             collapsed[project.workspace] = !(collapsed[project.workspace] ?: false)
                         },
                         onSelect = { onSelectProject(project) },
+                        onTogglePin = { onTogglePinProject(project) },
                         onNewSession = { onNewSessionInProject(project.workspace) },
                         onMenu = { onProjectLongPress(project) },
                     )
@@ -261,6 +307,7 @@ fun SessionPane(
                                 }
                             },
                             onLongPress = { onSessionLongPress(session) },
+                            onTogglePin = { onTogglePinSession(session) },
                         )
                     }
                 }
@@ -296,6 +343,7 @@ fun SessionPane(
                             }
                         },
                         onLongPress = { onSessionLongPress(session) },
+                        onTogglePin = { onTogglePinSession(session) },
                     )
                 }
             }
@@ -376,6 +424,7 @@ private fun ProjectRow(
     switching: Boolean,
     onToggle: () -> Unit,
     onSelect: () -> Unit,
+    onTogglePin: () -> Unit,
     onNewSession: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -443,6 +492,25 @@ private fun ProjectRow(
             )
             Spacer(Modifier.width(4.dp))
         }
+        // 置顶 / 取消置顶项目
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .noRippleClickable(onClick = onTogglePin),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(
+                glyph = Glyph.Pin,
+                size = 11.dp,
+                color = if (project.pinned) {
+                    Clay
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                },
+                strokeWidth = 1.7.dp,
+            )
+        }
         // ＋：在该项目下新建会话
         Box(
             modifier = Modifier
@@ -484,6 +552,101 @@ private fun MoreDots(color: Color) {
     }
 }
 
+private fun pinnedProjectName(session: SessionItem, projects: List<ProjectItem>): String {
+    if (session.workspaceName.isNotBlank()) return session.workspaceName
+    projects.firstOrNull { it.workspace == session.workspace }?.let { return projectLabel(it) }
+    val tail = session.workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+    return tail.ifBlank { tr("其他对话") }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedSessionRow(
+    session: SessionItem,
+    projectLabel: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onUnpin: () -> Unit,
+) {
+    val bg = if (selected) {
+        MaterialTheme.colorScheme.surfaceVariant
+    } else {
+        Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongPress,
+            )
+            .heightIn(min = 40.dp)
+            .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GlyphIcon(
+            glyph = Glyph.ChatBubble,
+            size = 13.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = when {
+                    session.title == "新建会话" -> tr("新建会话")
+                    session.title.isBlank() -> tr("未命名会话")
+                    else -> session.title
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (projectLabel.isNotBlank()) {
+                Text(
+                    text = projectLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (session.busy) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(Clay, CircleShape),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .noRippleClickable(onClick = onUnpin),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(
+                glyph = Glyph.Pin,
+                size = 11.dp,
+                color = Clay,
+                strokeWidth = 1.8.dp,
+            )
+        }
+    }
+}
+
 // 会话行
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -493,6 +656,7 @@ private fun SessionRow(
     selected: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    onTogglePin: () -> Unit = {},
     manageMode: Boolean = false,
     checked: Boolean = false,
     indented: Boolean = false,
@@ -575,6 +739,22 @@ private fun SessionRow(
                     .size(6.dp)
                     .background(Clay, CircleShape),
             )
+        }
+        if (!manageMode && session.pinned) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .noRippleClickable(onClick = onTogglePin),
+                contentAlignment = Alignment.Center,
+            ) {
+                GlyphIcon(
+                    glyph = Glyph.Pin,
+                    size = 11.dp,
+                    color = Clay,
+                    strokeWidth = 1.8.dp,
+                )
+            }
         }
     }
 }

@@ -316,6 +316,8 @@ internal object CoreFrames {
                     workspace = o.optString("workspace"),
                     workspaceName = o.optString("workspace_name"),
                     archived = o.optLong("archived_at", 0L) > 0L,
+                    pinnedAt = o.optLong("pinned_at", 0L),
+                    workspacePinnedAt = o.optLong("workspace_pinned_at", 0L),
                 ),
             )
         }

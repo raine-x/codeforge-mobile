@@ -405,6 +405,9 @@ internal fun ChatUiState.foldFailure(banner: Banner, sessionId: String = current
 internal fun ChatUiState.foldSessions(items: List<SessionItem>, now: Long): ChatUiState {
     val cur = currentSessionId
     val patched = if (cur.isNotBlank() && items.none { it.id == cur }) {
+        val wsPinnedAt = items.firstOrNull { it.workspace == currentWorkspace }?.workspacePinnedAt
+            ?: sessions.firstOrNull { it.workspace == currentWorkspace }?.workspacePinnedAt
+            ?: 0L
         listOf(
             SessionItem(
                 id = cur,
@@ -413,6 +416,7 @@ internal fun ChatUiState.foldSessions(items: List<SessionItem>, now: Long): Chat
                 busy = false,
                 workspace = currentWorkspace,
                 workspaceName = currentWorkspaceName,
+                workspacePinnedAt = wsPinnedAt,
             ),
         ) + items
     } else {
@@ -434,6 +438,7 @@ internal fun ChatUiState.foldSessionClaimed(sessionId: String, rawTitle: String,
             if (it.id == sessionId) it.copy(title = rawTitle.ifBlank { it.title }) else it
         }
     } else {
+        val wsPinnedAt = sessions.firstOrNull { it.workspace == currentWorkspace }?.workspacePinnedAt ?: 0L
         listOf(
             SessionItem(
                 id = sessionId,
@@ -442,6 +447,7 @@ internal fun ChatUiState.foldSessionClaimed(sessionId: String, rawTitle: String,
                 busy = false,
                 workspace = currentWorkspace,
                 workspaceName = currentWorkspaceName,
+                workspacePinnedAt = wsPinnedAt,
             ),
         ) + sessions
     }

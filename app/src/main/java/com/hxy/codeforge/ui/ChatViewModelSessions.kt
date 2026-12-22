@@ -87,8 +87,9 @@ fun ChatViewModel.createSession() {
  */
 private fun ChatViewModel.createSessionInternal() {
     val st = _state.value
-    // 复用当前空会话，避免连点生成多条空白「新对话」
-    if (st.currentSessionId.isNotBlank() && st.messages.isEmpty() && !st.running) {
+    val curSession = st.sessions.firstOrNull { it.id == st.currentSessionId }
+    // 复用当前空会话，避免连点生成多条空白「新对话」；但已置顶的空白会话按内核语义独立保留，不复用。
+    if (st.currentSessionId.isNotBlank() && st.messages.isEmpty() && !st.running && curSession?.pinned != true) {
         _state.update {
             it.copy(banner = Banner(tr("当前已经是新会话"), isError = false))
         }
@@ -498,12 +499,13 @@ fun ChatViewModel.branchSession() {
         enqueueSend(ChatViewModel.PendingSend(text, emptyList(), text))
     }
 }
-/** 会话列表变化后的统一收尾：同步派生项目分组及当前工作区状态。 */
+/** 会话列表变化后的统一收尾：置顶优先排序并同步派生项目分组与当前工作区状态。 */
 internal fun ChatUiState.applySessions(sessions: List<SessionItem>): ChatUiState {
-    val cur = sessions.firstOrNull { it.id == currentSessionId }
+    val ordered = sortSessionsWithPins(sessions)
+    val cur = ordered.firstOrNull { it.id == currentSessionId }
     return copy(
-        sessions = sessions,
-        projects = aggregateProjects(sessions),
+        sessions = ordered,
+        projects = aggregateProjects(ordered),
         // 后台 AI 静默生成会话小标题后会重推 sessions 帧：同步更新顶栏标题；
         // 当前会话不在列表里（刚建好还没推帧 / 已被删）时保持原值。
         title = cur?.title?.takeIf { it.isNotBlank() } ?: title,
@@ -512,7 +514,16 @@ internal fun ChatUiState.applySessions(sessions: List<SessionItem>): ChatUiState
     )
 }
 
-/** 按 workspace 分组聚合项目：顺序沿用会话列表（内核按 updated_at 倒序）。 */
+/** 保持未置顶会话原顺序的同时，将已置顶会话按置顶时间戳倒序排到最前。 */
+internal fun sortSessionsWithPins(sessions: List<SessionItem>): List<SessionItem> {
+    if (sessions.size <= 1 || sessions.none { it.pinned }) return sessions
+    return sessions.sortedWith(
+        compareByDescending<SessionItem> { it.pinned }
+            .thenByDescending { if (it.pinned) it.pinnedAt else 0L },
+    )
+}
+
+/** 按 workspace 分组聚合项目：已置顶项目按 pinnedAt 倒序排在最前，其余沿用近期活动顺序。 */
 internal fun aggregateProjects(sessions: List<SessionItem>): List<ProjectItem> =
     sessions.groupBy { it.workspace }.map { (ws, list) ->
         ProjectItem(
@@ -522,8 +533,12 @@ internal fun aggregateProjects(sessions: List<SessionItem>): List<ProjectItem> =
             sessionCount = list.size,
             busy = list.any { it.busy },
             archived = list.all { it.archived },
+            pinnedAt = list.maxOfOrNull { it.workspacePinnedAt } ?: 0L,
         )
-    }
+    }.sortedWith(
+        compareByDescending<ProjectItem> { it.pinned }
+            .thenByDescending { if (it.pinned) it.pinnedAt else 0L },
+    )
 
 /**
  * 会话列表帧不带 busy（内核 SessionMeta 只有 id/workspace/title/时间/归档），
@@ -670,6 +685,55 @@ fun ChatViewModel.deleteSession(id: String) {
                 // 再向内核拉一次，用真值兜底对齐
                 transport?.listSessions()
                 toast(tr("会话已删除"))
+            }
+
+            is KernelApi.ApiResult.Err -> _state.update { it.copy(banner = Banner(r.message, true)) }
+        }
+    }
+}
+
+/** 置顶 / 取消置顶单个会话：POST /api/sessions/pinned。 */
+fun ChatViewModel.pinSession(id: String, pinned: Boolean) {
+    val a = api ?: run { bannerNoKernel(); return }
+    viewModelScope.launch {
+        when (val r = a.pinSession(id, pinned)) {
+            is KernelApi.ApiResult.Ok -> {
+                val ts = if (r.value.pinned) r.value.pinnedAt.takeIf { it > 0L } ?: System.currentTimeMillis() else 0L
+                _state.update { st ->
+                    st.applySessions(
+                        st.sessions.map { if (it.id == id) it.copy(pinnedAt = ts) else it },
+                    )
+                }
+                transport?.listSessions()
+                toast(if (r.value.pinned) tr("已置顶会话") else tr("已取消置顶会话"))
+            }
+
+            is KernelApi.ApiResult.Err -> _state.update { it.copy(banner = Banner(r.message, true)) }
+        }
+    }
+}
+
+/** 置顶 / 取消置顶项目分组：POST /api/workspaces/pinned。 */
+fun ChatViewModel.pinProject(workspace: String, pinned: Boolean) {
+    val a = api ?: run { bannerNoKernel(); return }
+    viewModelScope.launch {
+        when (val r = a.pinWorkspace(workspace, pinned)) {
+            is KernelApi.ApiResult.Ok -> {
+                val ts = if (r.value.pinned) r.value.pinnedAt.takeIf { it > 0L } ?: System.currentTimeMillis() else 0L
+                _state.update { st ->
+                    st.applySessions(
+                        st.sessions.map {
+                            val match = if (workspace.isBlank()) {
+                                it.workspace.isBlank()
+                            } else {
+                                it.workspace == workspace || sameWorkspacePath(it.workspace, workspace)
+                            }
+                            if (match) it.copy(workspacePinnedAt = ts) else it
+                        },
+                    )
+                }
+                transport?.listSessions()
+                toast(if (r.value.pinned) tr("已置顶项目") else tr("已取消置顶项目"))
             }
 
             is KernelApi.ApiResult.Err -> _state.update { it.copy(banner = Banner(r.message, true)) }
