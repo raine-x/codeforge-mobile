@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 默认禁止对外明文 HTTP，防止外部接口与插件下载遭中间人降级 -->
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- 仅对本机环回地址放行明文（供 Go 内核 127.0.0.1 REST/WS 与内嵌 MCP 环回端点通信） -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

@@ -45,3 +45,12 @@ app/keystore/
 
 # 软著申请材料（本地生成，不提交至公开仓库）
 /copyright/
+
+# 本地打包 / 发布脚本与发布产物目录（不进公开仓库）
+/scripts/
+*.ps1
+publish*.sh
+build-release*.sh
+/release/
+/app/release/
+/update-staging/

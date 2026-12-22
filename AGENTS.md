@@ -29,6 +29,8 @@ CodeForgeAPP/
 - **禁止引入密钥、依赖源与个人配置**：严禁将任何密钥、外部依赖源（如 `source/`、`OpenRender/` 或第三方源码克隆）以及个人本地配置（如 `local.properties`、私有签名文件、明文密钥配置）引入本仓库。
 - **文档与媒体目录规范**：仅主 `README.md` 留在仓库根目录，其余对外文档放 `docs/`，所有被引用的 GIF / PNG 等媒体资源统一放 `docs/media/`；个人文档与本地草稿统一放 `person/` 并加入 `.gitignore`。
 - **清理旧版本产物与构建垃圾**：编译新版本后，必须立即删除旧版本的安装包（如旧版 `.apk`/`.aab`）、旧版 `jniLibs` 备份与构建垃圾。
+- **每次打包自增 0.01 版本号**：每次打包（release 构建）前，必须在 `app/build.gradle.kts` 中将 `versionName` 自增 `0.01`（例如 `2.0.5` → `2.0.6`），并同步将 `versionCode` 自增 `1`，确保应用内更新能够识别并触发升级。
+- **每次发布新版本时，必须同步更新 Gitee 更新仓库**（`https://gitee.com/cola_estarhy/update.git` 的 `codeforge-app/` 目录）：在临时克隆中保留其余项目目录，写入新版 release APK 与 `latest.json`（含 `appId`、`appName`、`platform`、`versionCode`、`versionName`、`sizeBytes`、`sha256`、`downloadUrl`、`changelog`、`updatedAt`），采用单 commit `--orphan` 强推防膨胀；严禁将 `update.git` 添加为本仓库的 remote。
 - **未经确认不删除文件/目录**（尤其仓库外的用户数据）；不执行与任务无关的破坏性操作。
 
 ---
@@ -58,16 +60,18 @@ CodeForgeAPP/
 | 界面·聊天 | `ui/chat/` | `MessageList`（贴底跟随、回到最新、探索分组）· `MessageBubble`（气泡/思考/操作行）· `OpenRenderMessage`（IR→Compose 排版、媒体围栏路由、HTML 块）· `MessageBlocks`（媒体与附件渲染、`LocalAttachmentRoot`）· `Composer` + `ComposerPanels`（悬浮输入卡、附件/技能弹层、四态主按钮、双引擎语音、模型弹层、@ 补全）· `ToolCard` / `ToolLabels` / `ApprovalCardView` / `ActionPanel` / `BackgroundTasksSheet` / `ModelPickerSheet` / `StatusStrips` |
 | 界面·浏览器 | `ui/browser/` | `BrowserOverlay`（全屏页）· `PageBridge`（JS 桥 `window.__cf`）· `BrowserWebView` · `HtmlBlockView`（流内 HTML 块）· `HtmlDetection`（裸 HTML 判定/合并）· `BrowserModels` / `BrowserController` |
 | 界面·文件 | `ui/files/` | `FileManagerSheet`（当前工作区/默认空间/全部工作区/手机存储/暂存缓存统一文件浏览、目录选择器模式、一键设为侧栏项目、搜索排序、预览/播放、导入导出、重命名与安全删除、引用与装入附件） |
-| 界面·会话 | `ui/sessions/` | `SessionPane`（项目分组/侧栏）· `ProjectPanel` · `McpSidebarPanel`（三段插件面板）· `PluginDetailSheet` · `SessionActionsSheet` |
-| 界面·设置 | `ui/settings/` | `AppSettings`（Compose 状态 + 加密 SharedPreferences）· `SettingsSheet` + `SettingsModelSection`（二级页、模型与供应商库）· `PhoneControlSettings` + `PhoneControlDialogs`（手机操控设置与黑名单/产物弹窗）· `FileTransferSection` · `StorageSection`（存储空间占用统计、缓存清理与孤立工作区管理）· `ModelEditorSection` · `KernelSettingsSection` · `EnvPackagesSection` |
+| 界面·精修 | `ui/imageeditor/` | `ImageGradeEngine`（零依赖纯 Kotlin Snapseed 级非破坏性调色内核：OKLab 控制点、划区蒙版、8 色 HSL、单调三次样条曲线、细节/暗角/滤镜/几何变换，纯 JVM 可单测）· `ImageEditorSheet`（全屏暗房交互编辑器，接入聊天全屏查看、文件管理与输入卡附件面板） |
+| 界面·会话 | `ui/sessions/` | `SessionPane`（项目分组/侧栏）· `ProjectPanel` · `McpSidebarPanel`（已安装/插件商店双 Tab 面板）· `PluginDetailSheet` · `SessionActionsSheet` |
+| 界面·设置 | `ui/settings/` | `AppSettings`（Compose 状态 + 加密 SharedPreferences）· `SettingsSheet`（6 大分类二级页：模型服务/通用与外观/能力与扩展/运行与内核/数据与文件/关于与更新）+ `SettingsModelSection` · `AboutUpdateSection`（Gitee 更新检查与诊断入口）· `PhoneControlSettings` + `PhoneControlDialogs` · `FileTransferSection` · `StorageSection` · `ModelEditorSection` · `KernelSettingsSection` · `EnvPackagesSection` |
 | 界面·通用 | `ui/common/` `ui/theme/` | `AppStrings` + `AppTranslations{Core,Chat,Settings,PhoneFiles}`（纯 Kotlin 四语词典与系统语言映射，`tr`/`trf`）· `Responsive`（三档判定）· `Glyphs`（图标库）· `NoRipple` · `DeviceRotation`（已停用的旧内容旋转遗留实现）· `StatusBarVisibility`（主窗+弹层状态栏显隐同步）· `ToastHost` · `Theme.kt`（暖色配色/字体/`AppBackground`） |
 | 界面·提示词 | `ui/CapabilityPrompt.kt` | 注入给模型的「客户端渲染能力」说明与注入标记（P-042 / P-054） |
 | 协议 | `core/` | `CoreTransport`（`CoreEvent` + 接口）· `HttpCoreTransport`（HTTP+WS 自愈重连，帧交给 `CoreFrames`）· `CoreFrames`（一种帧一个解析器的注册表，纯 org.json，可纯 JVM 单测）· `AttachmentParsers` · `EnvProbe` |
-| 服务 | `core/` | `CoreService`（specialUse 前台服务：拉起 `.so`、PORT 握手、退避重启）· `KernelApi`（REST 客户端，Cookie 同 WS）· `KernelConfig`（设置 ↔ local.yaml）· `ModelPresets`（国内外常见模型上下文规格预设与 ≥128K 默认兜底）· `EnvKit`（proot+Alpine、`$CELL` 单根、cfrun、软件包）· `StorageManager`（3 级分层目录审计、配额/过期自动清理、孤立工作区识别与安全删除）· `BuiltinSkills` · `PluginInstaller`（`.cfplugin` 校验与原子安装）· `PluginSkills`（多工作区技能同步）· `LiveTransport`（进程级 WS holder）· `ApprovalReceiver`（通知 action） |
+| 服务 | `core/` | `CoreService`（specialUse 前台服务：拉起 `.so`、PORT 握手、退避重启）· `AppUpdater`（Gitee Update Hub 清单探测、APK 下载校验与 `FileProvider` 安装）· `KernelApi`（REST 客户端，Cookie 同 WS）· `KernelConfig`（设置 ↔ local.yaml）· `ModelPresets`（国内外常见模型上下文规格预设与 ≥128K 默认兜底）· `EnvKit`（proot+Alpine、`$CELL` 单根、cfrun、软件包）· `StorageManager`（3 级分层目录审计、配额/过期自动清理、孤立工作区识别与安全删除）· `BuiltinSkills` · `PluginInstaller`（`.cfplugin` 校验与原子安装）· `PluginStoreClient`（远端插件商店索引拉取、SHA-256 下载校验与自定义源）· `PluginSkills`（多工作区技能同步）· `LiveTransport`（进程级 WS holder）· `ApprovalReceiver`（通知 action） |
 | 语音 | `voice/CloudVoice.kt` | 云端识别（OpenAI 兼容 `/audio/transcriptions`）：16k PCM → WAV → multipart |
 | 模型 | `model/CoreModels.kt`、`model/PluginModels.kt` | 纯 data class / enum，无逻辑无 Android 依赖 |
 | 渲染 | `render/` | `OpenRenderNative`（JNI 封装，加载失败进程级判死退纯文本）· `RenderIr`（IR 解析、delta 应用、公式定界符归一） |
-| 手机操控 | `phone/` | `PhoneModels` · `PhoneControlPrefs` · `PhoneScope` · `PhoneRuntime` · `PhoneArtifactStore` · `PhoneAppSkillStore` · `PhoneTaskController` · `PhoneConfirmationGate` · `PhoneSkillDeployer` · `PhoneToolRegistry` · `PhoneMcpServer` · `PhoneToolDispatcher` · `PhoneObservationService` · `PhoneActionOverlay` · `PhoneVisionAnalyzer` · `PhonePermissionActivity` · `PhoneMediaService` · `PhoneNotificationService` · `PhoneActionReceiver` · `PhoneSystemCapabilities` · `PhoneCommands` |
+| 手机操控 | `phone/` | `PhoneModels` · `PhoneControlPrefs` · `PhoneScope` · `PhoneRuntime` · `PhoneArtifactStore` · `PhoneAppSkillStore` · `PhoneMacroRecorder` · `PhoneTaskController` · `PhoneConfirmationGate` · `PhoneSkillDeployer` · `PhoneToolRegistry` · `PhoneMcpServer` · `PhoneToolDispatcher` · `PhoneObservationService` · `PhoneActionOverlay` · `PhoneVisionAnalyzer` · `PhonePermissionActivity` · `PhoneMediaService` · `PhoneNotificationService` · `PhoneActionReceiver` · `PhoneSystemCapabilities` · `PhoneCommands` |
+| 流量分析 | `netinspect/` | `NetInspectModels` · `NetPacketParser`（IPv4/TCP/UDP/ICMP/DNS A记录/TLS SNI/明文 HTTP 解析与敏感头强制脱敏）· `NetTrafficStore`（环形缓存/实时流事件/按应用域名路径筛选/工作区导出）· `NetCaptureService`（内置只读 `VpnService`，强制排除本软件与黑名单，流控 TCP + 持久 NAT UDP + QUIC 降级 + 按 UID 归属应用）· `TrafficSkillDeployer`（`@traffic`/`@流量分析` 引导技能） |
 
 `voice/` 不碰内核帧，是跨界面能力（Composer 输入 + 设置页状态），不引 Compose 之外的 Android UI。
 `render/` 只服务界面：只做 Markdown → IR，不画像素；`core/`、`ChatViewModel` 不许依赖它。
@@ -113,6 +117,7 @@ CodeForgeAPP/
 | 状态栏显隐（默认隐藏） | `AppSettings.showStatusBar` + `MainActivity` + `ui/common/StatusBarVisibility.kt`（同步主窗与所有 `ModalBottomSheet` Dialog 窗） |
 | 附件选择/上传/预览 | `Composer`（stage → outbox）+ `ChatViewModel.uploadAttachments`（<20MiB 走 `/api/upload_file`，≥20MiB 或服务端拒收自动直写 `<workspace>/imports/` 并剥离 WS `attachments[]`）+ `MessageBlocks` 的 `LocalAttachmentRoot`（P-034） |
 | 手机文件导入/导出与统一管理 | `EnvKit` 文件传输/文件管理原语 + `ui/files/FileManagerSheet.kt` + `ui/settings/FileTransferSection.kt` |
+| 图片精修与划区调色（原生 + 内核） | App 侧：`ui/imageeditor/`（`ImageGradeEngine.kt` + `ImageEditorSheet.kt`）+ 入口（`MessageBlocks.kt` / `FileManagerSheet.kt` / `Composer{,Panels}.kt` / `ToolLabels.kt`）；Go 内核侧：`pkg/tools/builtin/image_{edit,grade}.go`（`edit_image` 工具，纯 Go 零第三方依赖） |
 | 存储空间审计、自动配额与清理 | `core/StorageManager.kt` + `EnvKit.cleanupOrphanDirs` + `phone/PhoneArtifactStore.pruneMissing` + `ui/settings/StorageSection.kt` |
 | 内置技能 | `assets/builtin-skills.zip` + `core/BuiltinSkills.kt`；frontmatter 必须扁平单行（P-052） |
 | 动态插件包（`.cfplugin` 导入/启停/密钥/多工作区技能同步） | `model/PluginModels.kt` + `core/PluginInstaller.kt` + `core/PluginSkills.kt` + `ui/sessions/McpSidebarPanel.kt` / `PluginDetailSheet.kt` |
@@ -228,6 +233,7 @@ CodeForgeAPP/
 - [ ] 没有跨层改
 - [ ] 没有主动 commit / push，没有 `git add -A`
 - [ ] 没有把 `.so` 源码或构建材料重新引入仓库
+- [ ] 涉及打包 → `app/build.gradle.kts` 的 `versionName` 已自增 `0.01` 且 `versionCode` 已 `+1`
 - [ ] 回复里说清了：改了什么、已跑通的构建/单测/产物情况
 
 ---
@@ -501,3 +507,11 @@ Gradle 走代理必须写 `systemProp.*` 到 `~/.gradle/gradle.properties`；发
 ### P-068 · 界面多语言仅作用于 UI 展示，严禁污染协议常量、枚举定义与分类器，且 `remember` 需订阅语言态
 ① **仅 UI 展示翻译**：`CapabilityPrompt.kt`（P-042）、`ChatStateFold.kt`（P-060）、`BrowserModels.kt` / `PageBridge.kt` 协议标记、`Regex`/`contains`/`removePrefix`/`when` Markdown 围栏别名（`"图片"`/`"视频"`/`"音频"`）、错误与排队分类词（`"限流"`/`"排队"`/`"不能超过"`/`"正在压缩"`）、上行 AI 提示词与表单回传摘要，以及 `"新建会话"`/`"未归属供应商"`/`"无供应商"` 哨兵比较值均不得包裹 `tr(...)`，只在界面渲染点包裹 `tr(...)` / `trf(...)`；模板带变量一律用索引占位符 `{0}`、`{1}` 以兼容英/日/韩语序倒装。
 ② **枚举与常量保持纯数据 + 初始语言跟随系统**：`enum class` 构造参数与 `const val` 声明保持中文原值不引单测依赖，`AppSettings.language` 静态初值保持 `UiLanguage.ZH_CN`（保证纯 JVM 单测确定性），仅在 Android `AppSettings.init(context)` 中于 `KEY_UI_LANGUAGE` 未落盘时按系统默认 `Locale` 自动映射到中/日/韩或回落 English；凡 `remember(...)` 缓存本地化文案（问候语、`@` 候选、步骤摘要等）必须把 `AppSettings.language.value` 纳入 key。
+
+### P-069 · `VpnService.protect()` 绝不能传刚 `new Socket()` 的未建 FD 套接字，且须处理旧连接 RST 与 QUIC 降级
+① Android 上 `new Socket()` 尚未创建底层 Linux 文件描述符，直接调 `VpnService.protect(Socket())` 会因 FD 无效稳定返回 `false`，若失败直接回 `TCP_RST` 会导致整机开启 VPN 后所有 TCP 连接瞬间断网；必须改用 `SocketChannel.open().socket()`（UDP 用 `DatagramChannel.open().socket()`）先分配未绑定 OS FD，再在 `connect`/`bind` 前调用 `protect(sock)`。
+② TUN 用户态 TCP 转发必须对无会话的非 SYN/RST 旧 Keep-Alive 包秒回 `TCP_RST`（避免应用干等 30~60s 超时）、在 `SYN-ACK` 带 MSS=1360（不带 Window Scale 保证窗口精确）、做接收窗口流控与 RTO/3-DupACK 重传、对 UDP:443 QUIC 回 ICMP Port Unreachable 促使客户端平滑切回 TCP HTTPS，并优先继承底层活跃网络 IPv4 DNS 再以 `223.5.5.5`/`119.29.29.29` 兜底。
+
+### P-070 · Go 内核 `routeTool` 会在非 `@phone` 回合硬隐藏全部 `phone.*` 工具，非手机操控内置能力必须独立注册 MCP 前缀
+① Go 内核 `pkg/agent/turn_route.go` 的 `routeTool` 会按前缀 `phone.` 拦截所有手机操控工具：当请求未传 `phone_tools` 且用户原文不含 `@phone` / `操控手机` / `手机操控` 时，全部 `phone.*` 工具都不会下发给模型；同时壳侧 `buildWireText` 也会在非手机操控回合追加「不要调用 `phone.*`」提醒。
+② 因此内置只读流量分析等非 `@phone` 能力绝不能只挂在 `phone` 插件下：已在 `PhoneMcpServer` 暴露独立路径 `/mcp-traffic/<token>`，向内核常驻注册为 `traffic`（工具名 `traffic.net_traffic_inspect`，侧栏插件列表隐藏且禁删，不依赖 `@phone` 总开关），彻底避开 `phone.*` 门控并随时可用。

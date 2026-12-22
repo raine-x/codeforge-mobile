@@ -244,4 +244,4 @@ The default application ID is `com.hxy.codeforge`. Gradle uses the local, Git-ig
 
 ## License
 
-Dual-licensed under **GNU GPL v3.0 + Commercial License**. Personal, educational, and GPL-3.0 compliant open-source use is governed by [COPYING](../COPYING) (GNU GPL v3.0); closed-source commercial integration, OEM pre-installation, or proprietary redistribution requires a written commercial license via `2653603072@qq.com`. Full dual-license terms, the GPL-3.0 Section 6 written source offer, contributor grant, and third-party notices are detailed in [LICENSE](../LICENSE).
+Dual-licensed under **GNU GPL v3.0 + Commercial License**. Personal, educational, and GPL-3.0 compliant open-source use is governed by [COPYING](../COPYING) (GNU GPL v3.0); closed-source commercial integration, OEM pre-installation, or proprietary redistribution requires a written commercial license via `raine_hxy@qq.com`. Full dual-license terms, the GPL-3.0 Section 6 written source offer, contributor grant, and third-party notices are detailed in [LICENSE](../LICENSE).

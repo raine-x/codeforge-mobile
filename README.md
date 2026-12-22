@@ -118,4 +118,4 @@ flowchart LR
 
 采用 **GNU GPL v3.0 + 商业授权双许可**（[LICENSE](LICENSE) · [COPYING](COPYING)）。个人学习、开源研究与遵循 GPL-3.0 的使用免费；商业闭源集成、OEM 预装或企业商业分发需通过 `raine_hxy@qq.com` 获取商业授权。
 
-Dual-licensed under **GNU GPL v3.0 + Commercial License** ([LICENSE](LICENSE) · [COPYING](COPYING)). Free for personal and GPL-3.0 compliant open-source use; closed-source commercial distribution, OEM bundling, or enterprise licensing requires a commercial agreement via `2653603072@qq.com`.
+Dual-licensed under **GNU GPL v3.0 + Commercial License** ([LICENSE](LICENSE) · [COPYING](COPYING)). Free for personal and GPL-3.0 compliant open-source use; closed-source commercial distribution, OEM bundling, or enterprise licensing requires a commercial agreement via `raine_hxy@qq.com`.
