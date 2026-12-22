@@ -108,21 +108,19 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == ACTION_NEW_CHAT) vm.createSession()
+        if (intent?.action == ACTION_INSPECT_TRAFFIC) {
+            vm.triggerImmediateTrafficInspect()
+            return
+        }
         intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let { vm.switchSession(it) }
         when (intent?.action) {
             Intent.ACTION_SEND -> vm.onExternalContent(
                 intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
-                listOfNotNull(
-                    androidx.core.content.IntentCompat.getParcelableExtra(
-                        intent, Intent.EXTRA_STREAM, Uri::class.java,
-                    ),
-                ),
+                collectSharedUris(intent, multiple = false),
             )
             Intent.ACTION_SEND_MULTIPLE -> vm.onExternalContent(
                 intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
-                androidx.core.content.IntentCompat.getParcelableArrayListExtra(
-                    intent, Intent.EXTRA_STREAM, Uri::class.java,
-                ).orEmpty(),
+                collectSharedUris(intent, multiple = true),
             )
             Intent.ACTION_PROCESS_TEXT -> vm.onExternalContent(
                 intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT),
@@ -133,8 +131,30 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_NEW_CHAT = "com.hxy.codeforge.MAIN_NEW_CHAT"
+        const val ACTION_INSPECT_TRAFFIC = "com.hxy.codeforge.INSPECT_TRAFFIC"
         const val EXTRA_SESSION_ID = "com.hxy.codeforge.SESSION_ID"
     }
+}
+
+/** 兼容不同系统/文件管理器：同时从 EXTRA_STREAM 与 ClipData 提取并去重分享文件 URI。 */
+internal fun collectSharedUris(intent: Intent, multiple: Boolean): List<Uri> {
+    val out = LinkedHashSet<Uri>()
+    if (multiple) {
+        androidx.core.content.IntentCompat.getParcelableArrayListExtra(
+            intent, Intent.EXTRA_STREAM, Uri::class.java,
+        )?.forEach { out.add(it) }
+    } else {
+        androidx.core.content.IntentCompat.getParcelableExtra(
+            intent, Intent.EXTRA_STREAM, Uri::class.java,
+        )?.let { out.add(it) }
+    }
+    val clip = intent.clipData
+    if (clip != null) {
+        for (i in 0 until clip.itemCount) {
+            clip.getItemAt(i)?.uri?.let { out.add(it) }
+        }
+    }
+    return out.toList()
 }
 
 internal fun resolveRequestedOrientation(rotateWithDevice: Boolean): Int =

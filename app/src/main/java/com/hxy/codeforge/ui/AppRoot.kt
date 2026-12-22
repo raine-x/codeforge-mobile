@@ -80,6 +80,7 @@ import com.hxy.codeforge.ui.chat.GoalStrip
 import com.hxy.codeforge.ui.chat.LocalAttachmentRoot
 import com.hxy.codeforge.ui.chat.MessageList
 import com.hxy.codeforge.ui.chat.SubagentBar
+import com.hxy.codeforge.netinspect.NetTrafficStore
 import com.hxy.codeforge.ui.browser.BrowserController
 import com.hxy.codeforge.ui.browser.BrowserOverlay
 import com.hxy.codeforge.ui.browser.LocalBrowserController
@@ -411,6 +412,18 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
             )
         }
 
+        // 入站批量文件分享 / 一键透传确认弹层（不透明实底，防壁纸透字）
+        state.incomingShare?.let { incoming ->
+            IncomingShareDialog(
+                share = incoming,
+                workspaceName = state.currentWorkspaceName.ifBlank { tr("当前工作区") },
+                onImportOnly = { viewModel.importIncomingShareToWorkspace(quoteToInput = false) },
+                onImportAndQuote = { viewModel.importIncomingShareToWorkspace(quoteToInput = true) },
+                onAttachToChat = { viewModel.attachIncomingShareToComposer() },
+                onDismiss = { viewModel.dismissIncomingShare() },
+            )
+        }
+
         // 手机操控高风险动作确认弹窗（不透明实底，防壁纸模式下透字）
         pendingPhoneConfirm?.let { req ->
             PhoneConfirmationDialog(
@@ -677,12 +690,14 @@ private fun CompactLayout(
                         scope.launch { drawerState.close() }
                     },
                     onProjectLongPress = onProjectLongPress,
+                    onTogglePinProject = { project -> vm.pinProject(project.workspace, !project.pinned) },
                     onNewSessionInProject = { workspace ->
                         // 切项目与建新会话须按序执行：先切工作区成功后再建会话，防止落进上一个项目
                         vm.newSessionInProject(workspace)
                         scope.launch { drawerState.close() }
                     },
                     onSessionLongPress = onSessionLongPress,
+                    onTogglePinSession = { session -> vm.pinSession(session.id, !session.pinned) },
                     onDeleteSessions = vm::deleteSessions,
                 )
             }
@@ -750,6 +765,11 @@ private fun CompactLayout(
             GoalStrip(state.goal)
             SubagentBar(state.subagents)
             PhoneTaskControlStrip(phoneTask)
+            TrafficMonitorStrip(
+                onToggleWatch = vm::toggleContinuousTrafficWatch,
+                onInspectNow = vm::triggerImmediateTrafficInspect,
+                onStop = vm::stopTrafficMonitor,
+            )
 
             Composer(
                 running = state.running,
@@ -961,11 +981,13 @@ private fun TwoPaneLayout(
                 onOpenFiles = onOpenWorkspaceFiles,
                 onSelectProject = { project -> vm.switchProject(project.workspace) },
             onProjectLongPress = onProjectLongPress,
+            onTogglePinProject = { project -> vm.pinProject(project.workspace, !project.pinned) },
             onNewSessionInProject = { workspace ->
                 // 同上：切工作区与建会话串行，避免会话归属到上一个项目
                 vm.newSessionInProject(workspace)
             },
             onSessionLongPress = onSessionLongPress,
+            onTogglePinSession = { session -> vm.pinSession(session.id, !session.pinned) },
             onDeleteSessions = vm::deleteSessions,
                 modifier = Modifier
                     .width(sidebarWidth)
@@ -1038,6 +1060,11 @@ private fun TwoPaneLayout(
             GoalStrip(state.goal)
             SubagentBar(state.subagents)
             PhoneTaskControlStrip(phoneTask)
+            TrafficMonitorStrip(
+                onToggleWatch = vm::toggleContinuousTrafficWatch,
+                onInspectNow = vm::triggerImmediateTrafficInspect,
+                onStop = vm::stopTrafficMonitor,
+            )
 
             Composer(
                 running = state.running,
@@ -1635,6 +1662,104 @@ private fun PhoneTaskControlStrip(task: PhoneTaskState) {
     }
 }
 
+/**
+ * 流量只读持续监测实时条：仅在本地 VPN 运行中占位，支持主界面一键启停「AI 持续监测」、立即增量分析与停止抓包。
+ */
+@Composable
+private fun TrafficMonitorStrip(
+    onToggleWatch: () -> Unit,
+    onInspectNow: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val traffic by NetTrafficStore.state.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = traffic.running,
+        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+        exit = fadeOut(tween(140)) + shrinkVertically(tween(160)),
+    ) {
+        val latest = traffic.recentFlows.firstOrNull()
+        val latestPreview = remember(latest) {
+            if (latest == null) {
+                ""
+            } else {
+                val app = latest.appName.ifBlank { latest.appPackage }
+                val target = latest.host.ifBlank { "${latest.dstIp}:${latest.dstPort}" }
+                if (app.isNotBlank()) "($app) [${latest.protocol}] $target" else "[${latest.protocol}] $target"
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (traffic.continuousAiWatch) {
+                        trf("流量持续监测中 · {0} 流 · {1} 异常", traffic.totalFlows, traffic.totalAnomalies)
+                    } else {
+                        trf("流量只读分析中 · {0} 流 · {1} 异常", traffic.totalFlows, traffic.totalAnomalies)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Clay,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = latestPreview.ifBlank { tr("等待捕获应用网络请求…") },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (traffic.continuousAiWatch) Clay else MaterialTheme.colorScheme.surfaceVariant)
+                    .noRippleClickable(onClick = onToggleWatch)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = if (traffic.continuousAiWatch) tr("暂停监测") else tr("持续监测"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (traffic.continuousAiWatch) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .noRippleClickable(onClick = onInspectNow)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = tr("分析"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .noRippleClickable(onClick = onStop)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = tr("停止"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun PhoneConfirmationDialog(
     request: PendingPhoneConfirmation,
@@ -1680,6 +1805,106 @@ private fun PhoneConfirmationDialog(
         dismissButton = {
             androidx.compose.material3.TextButton(onClick = { onDecide(false) }) {
                 Text(tr("拒绝"), color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}
+
+@Composable
+private fun IncomingShareDialog(
+    share: IncomingShareState,
+    workspaceName: String,
+    onImportOnly: () -> Unit,
+    onImportAndQuote: () -> Unit,
+    onAttachToChat: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!share.busy) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+        title = {
+            Text(
+                text = trf("收到 {0} 个分享文件", share.files.size),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = trf(
+                        "总大小 {0} · 目标工作区「{1}」",
+                        com.hxy.codeforge.core.EnvKit.formatFileSize(share.totalBytes),
+                        workspaceName,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    share.files.take(6).forEach { f ->
+                        Text(
+                            text = "• ${f.displayName} (${com.hxy.codeforge.core.EnvKit.formatFileSize(f.sizeBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (share.files.size > 6) {
+                        Text(
+                            text = trf("…其余 {0} 个文件", share.files.size - 6),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (share.skippedCount > 0) {
+                    Text(
+                        text = trf("已跳过 {0} 个无法读取的附件", share.skippedCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (share.busy) {
+                    Text(
+                        text = tr("正在透传到工作区…"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Clay,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    androidx.compose.material3.TextButton(
+                        enabled = !share.busy,
+                        onClick = onImportAndQuote,
+                    ) {
+                        Text(tr("透传并引用"), color = Clay)
+                    }
+                    androidx.compose.material3.TextButton(
+                        enabled = !share.busy,
+                        onClick = onImportOnly,
+                    ) {
+                        Text(tr("一键透传"), color = Clay)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.material3.TextButton(
+                    enabled = !share.busy,
+                    onClick = onAttachToChat,
+                ) {
+                    Text(tr("装入附件"))
+                }
+                androidx.compose.material3.TextButton(
+                    enabled = !share.busy,
+                    onClick = onDismiss,
+                ) {
+                    Text(tr("取消"))
+                }
             }
         },
     )

@@ -104,7 +104,7 @@ class PhoneAppSkillStoreTest {
         assertNotNull(def)
         val batchDef = PhoneToolRegistry.find("ui_batch")
         assertNotNull(batchDef)
-        assertEquals(20, PhoneToolRegistry.tools.size)
+        assertEquals(21, PhoneToolRegistry.tools.size)
         assertEquals("检索应用技能库", toolLabel("app_skill", """{"action":"list"}"""))
         assertEquals("读取应用技能「wechat」", toolLabel("app_skill", """{"action":"get","id":"wechat"}"""))
         assertEquals("沉淀新的应用操作技能", toolLabel("app_skill", """{"action":"save"}"""))

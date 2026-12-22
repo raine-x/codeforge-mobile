@@ -48,6 +48,7 @@ object AppSettings {
     private const val KEY_STT_CLOUD_MODEL = "stt_cloud_model"
     private const val KEY_STT_CLOUD_CLEAN = "stt_cloud_clean"
     private const val KEY_LAST_SESSION_ID = "last_session_id"
+    private const val KEY_PLUGIN_STORE_URL = "plugin_store_url"
     private const val KEY_NOTIFY_ENABLED = "notify_enabled"
     private const val KEY_UI_LANGUAGE = "ui_language"
 
@@ -115,6 +116,9 @@ object AppSettings {
     /** 应用界面显示语言（仅作用于 UI，不改变提示词或内核协议）。 */
     val language = mutableStateOf(UiLanguage.ZH_CN)
 
+    /** 自定义远端插件商店索引 URL（空串表示使用默认官方 Gitee 源）。 */
+    val pluginStoreUrl = mutableStateOf("")
+
     fun init(context: Context) {
         if (prefs != null) return
         // 使用基于 Keystore 的 EncryptedSharedPreferences 加密敏感配置；
@@ -178,6 +182,7 @@ object AppSettings {
             ?.takeIf { it.isNotBlank() } ?: STT_CLOUD_DEFAULT_BASE_URL
         sttCloudModel.value = p.getString(KEY_STT_CLOUD_MODEL, null)
             ?.takeIf { it.isNotBlank() } ?: STT_CLOUD_DEFAULT_MODEL
+        pluginStoreUrl.value = p.getString(KEY_PLUGIN_STORE_URL, null)?.trim().orEmpty()
         sttCloudClean.value = p.getBoolean(KEY_STT_CLOUD_CLEAN, true)
         lastSessionId.value = p.getString(KEY_LAST_SESSION_ID, null) ?: ""
         notifyEnabled.value = p.getBoolean(KEY_NOTIFY_ENABLED, true)
@@ -350,6 +355,13 @@ object AppSettings {
     fun setLanguage(value: UiLanguage) {
         language.value = value
         prefs?.edit()?.putString(KEY_UI_LANGUAGE, value.code)?.commit()
+    }
+
+    /** 设置自定义插件商店索引 URL（空串恢复默认官方源）。 */
+    fun setPluginStoreUrl(url: String) {
+        val v = url.trim()
+        pluginStoreUrl.value = v
+        prefs?.edit()?.putString(KEY_PLUGIN_STORE_URL, v)?.apply()
     }
 
 }

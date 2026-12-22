@@ -54,6 +54,10 @@ class PhoneMcpServer(
     val endpoint: String
         get() = if (port > 0 && token.isNotEmpty()) "http://127.0.0.1:$port/mcp/$token" else ""
 
+    /** 内置只读流量分析独立端点：向 Go 内核注册为 `traffic` 插件（`traffic.net_traffic_inspect`），不受 `phone.*` 门控隐藏。 */
+    val trafficEndpoint: String
+        get() = if (port > 0 && token.isNotEmpty()) "http://127.0.0.1:$port/mcp-traffic/$token" else ""
+
     val isRunning: Boolean
         get() = serverSocket?.let { !it.isClosed } == true && port > 0
 
@@ -87,7 +91,8 @@ class PhoneMcpServer(
 
     private suspend fun handleConnection(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 30_000
+            // 与 Go 内核 MCP-HTTP 90 秒读超时对齐，留出裕量支持 wait_flows 最长 75 秒后台等待抓包
+            s.soTimeout = 85_000
             val input = BufferedInputStream(s.getInputStream(), 16 * 1024)
             val output = s.getOutputStream()
 
@@ -96,7 +101,9 @@ class PhoneMcpServer(
                 writeHttpResponse(output, 200, "OK", """{"ok":true}""")
                 return
             }
-            if (req.path != "/mcp/$token") {
+            val isPhoneChannel = req.path == "/mcp/$token"
+            val isTrafficChannel = req.path == "/mcp-traffic/$token"
+            if (!isPhoneChannel && !isTrafficChannel) {
                 writeHttpResponse(output, 404, "Not Found", """{"error":"unknown mcp endpoint"}""")
                 return
             }
@@ -137,14 +144,21 @@ class PhoneMcpServer(
                         )
                         put(
                             "serverInfo",
-                            JSONObject().put("name", "codeforge-phone").put("version", "1.0.0"),
+                            JSONObject()
+                                .put("name", if (isTrafficChannel) "codeforge-traffic" else "codeforge-phone")
+                                .put("version", "1.0.0"),
                         )
                     }
                     jsonRpcOk(idVal, result)
                 }
                 "ping" -> jsonRpcOk(idVal, JSONObject())
                 "tools/list" -> {
-                    val result = JSONObject().put("tools", PhoneToolRegistry.toMcpToolsListJson())
+                    val list = if (isTrafficChannel) {
+                        PhoneToolRegistry.toTrafficMcpToolsListJson()
+                    } else {
+                        PhoneToolRegistry.toMcpToolsListJson()
+                    }
+                    val result = JSONObject().put("tools", list)
                     jsonRpcOk(idVal, result)
                 }
                 "tools/call" -> {
@@ -153,6 +167,8 @@ class PhoneMcpServer(
                     val args = params.optJSONObject("arguments") ?: JSONObject()
                     if (toolName.isEmpty()) {
                         jsonRpcError(idVal, -32602, "Missing tool name")
+                    } else if (isTrafficChannel && toolName != "net_traffic_inspect") {
+                        jsonRpcError(idVal, -32602, "Tool not exposed on traffic channel: $toolName")
                     } else {
                         val outcome = runCatching { toolExecutor(toolName, args) }.getOrElse { e ->
                             ToolCallOutcome(false, "工具执行异常：${e.message ?: e.javaClass.simpleName}")

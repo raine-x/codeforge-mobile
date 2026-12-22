@@ -63,6 +63,9 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hxy.codeforge.netinspect.NetTrafficStore
+import com.hxy.codeforge.ui.common.trf
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -429,6 +432,32 @@ fun Composer(
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri -> onPicked(uri) }
+    val photoEditPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        onAttachPanelChange(false)
+        sheet = null
+        attachScope.launch {
+            val staged = stageAttachment(uri)
+            if (staged != null) {
+                if (staged !in attachments) {
+                    attachments = attachments + staged
+                }
+                // 精修入口：选图后直接装入输入卡附件并带入 @image_edit 触发词，由 AI 按指令精修
+                val hasTrigger = input.contains("@image_edit", ignoreCase = true) ||
+                    input.contains("@图片编辑") ||
+                    input.contains("@改图")
+                if (!hasTrigger) {
+                    input = if (input.isBlank()) "@image_edit " else "@image_edit $input"
+                    onDraftChange(sessionId, input)
+                }
+                voiceNotice = null
+            } else {
+                voiceNotice = tr("图片读取失败")
+            }
+        }
+    }
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri -> onPicked(uri) }
@@ -502,7 +531,8 @@ fun Composer(
     // 内核认识的真实触发 token）+ 已加载的 MCP 插件（@名称）。
     // 不再写死 plan/goal/vuln/reverse —— 那四个只是内置插件里最常见的几个，
     // 拿它当全量候选会让「装了的技能补不出来」看起来像补全坏了。
-    val mentionCandidates = remember(skills, builtinPlugins, mcpPlugins, AppSettings.language.value) {
+    val trafficState by NetTrafficStore.state.collectAsStateWithLifecycle()
+    val mentionCandidates = remember(skills, builtinPlugins, mcpPlugins, trafficState.running, trafficState.continuousAiWatch, trafficState.totalFlows, trafficState.totalAnomalies, AppSettings.language.value) {
         buildList {
             val seenTokens = HashSet<String>()
             val phoneRunning = mcpPlugins.any { it.id.equals("phone", ignoreCase = true) && it.running }
@@ -515,6 +545,23 @@ fun Composer(
                 ),
             )
             seenTokens.add("phone")
+            val trafficDesc = when {
+                trafficState.running && trafficState.continuousAiWatch ->
+                    trf("持续监测中 · {0} 条流 · {1} 异常（自动增量分析）", trafficState.totalFlows, trafficState.totalAnomalies)
+                trafficState.running ->
+                    trf("运行中 · {0} 条流 · {1} 异常（实时抓包/持续监测）", trafficState.totalFlows, trafficState.totalAnomalies)
+                else ->
+                    trf("历史 {0} 条流 · 自动申请 VPN 添加应用并抓包", trafficState.totalFlows)
+            }
+            add(
+                MentionCandidate(
+                    token = "traffic",
+                    title = tr("流量分析"),
+                    description = trafficDesc,
+                    kind = tr("内置"),
+                ),
+            )
+            seenTokens.add("traffic")
             skills.forEach { (slug, desc) ->
                 val token = slug.removePrefix("@")
                 if (token.isNotBlank() && seenTokens.add(token.lowercase())) {
@@ -639,6 +686,56 @@ fun Composer(
                 items(mentionMatches.size, key = { mentionMatches[it].token + "#" + it }) { i ->
                     val c = mentionMatches[i]
                     MentionSuggestionRow(candidate = c, onClick = { insertMention(c.token) })
+                }
+            }
+        }
+
+        // @traffic / @流量分析 二级快捷片选条：选中后可直接点选持续监测/异常/域名统计/特定应用/具体域名，
+        // 气泡里始终保持干净短指令，数据由 AI 实时调 net_traffic_inspect 拉取。
+        val showTrafficSubPicker = mentionQuery?.equals("traffic", ignoreCase = true) == true ||
+            mentionQuery?.startsWith("traffic:", ignoreCase = true) == true ||
+            mentionQuery == "流量分析" ||
+            Regex("""(?:^|\s)@(?:traffic|流量分析)\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(input.take(cursor))
+        if (showTrafficSubPicker) {
+            val topHosts = remember(trafficState.totalFlows) {
+                NetTrafficStore.aggregateByDomain(limit = 6).map { it.host }.filter { it.isNotBlank() }
+            }
+            val topApps = remember(trafficState.recentFlows) {
+                trafficState.recentFlows.mapNotNull { it.appName.takeIf(String::isNotBlank) }.distinct().take(4)
+            }
+            val subChips = remember(topHosts, topApps, AppSettings.language.value) {
+                buildList {
+                    add("traffic:watch" to tr("持续监测"))
+                    add("traffic:anomalies" to tr("异常流"))
+                    add("traffic:domains" to tr("域名统计"))
+                    add("traffic" to tr("实时全量"))
+                    topApps.forEach { app -> add("traffic:$app" to app) }
+                    topHosts.forEach { h -> add("traffic:$h" to h) }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                subChips.forEach { (tok, label) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                            .noRippleClickable { insertMention(tok) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = "@$label",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Clay,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -840,6 +937,9 @@ fun Composer(
                     imagePicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                     )
+                },
+                onEditPhoto = {
+                    photoEditPicker.launch("image/*")
                 },
                 onPickFile = { filePicker.launch("*/*") },
                 onTakePhoto = { takePhoto() },

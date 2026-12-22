@@ -139,6 +139,23 @@ class PhoneMcpServerTest {
         ).execute()
         assertEquals(404, badResp.code)
         badResp.close()
+
+        // 8. 独立内置流量通道 /mcp-traffic/<token> 仅暴露 net_traffic_inspect，隔离 phone.* 工具
+        val trafficEp = srv.trafficEndpoint
+        assertTrue(trafficEp.contains("/mcp-traffic/"))
+        val tInit = rpc(trafficEp, 20, "initialize", JSONObject().put("protocolVersion", "2025-03-26"))
+        assertEquals("codeforge-traffic", tInit.getJSONObject("result").getJSONObject("serverInfo").getString("name"))
+        val tList = rpc(trafficEp, 21, "tools/list", null).getJSONObject("result").getJSONArray("tools")
+        assertEquals(1, tList.length())
+        assertEquals("net_traffic_inspect", tList.getJSONObject(0).getString("name"))
+        val tDenied = rpc(
+            trafficEp,
+            22,
+            "tools/call",
+            JSONObject().put("name", "ui_click").put("arguments", JSONObject().put("text", "确定")),
+        )
+        assertTrue(tDenied.has("error"))
+        assertEquals(-32602, tDenied.getJSONObject("error").getInt("code"))
     }
 
     @Test
@@ -202,7 +219,7 @@ class PhoneMcpServerTest {
     @Test
     fun `tool registry schemas are complete and unique`() {
         val defs = PhoneToolRegistry.tools
-        assertEquals(20, defs.size)
+        assertEquals(21, defs.size)
         val names = defs.map { it.name }
         assertEquals(names.size, names.distinct().size)
 

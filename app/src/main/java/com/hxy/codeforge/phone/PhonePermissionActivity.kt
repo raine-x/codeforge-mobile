@@ -6,7 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +29,59 @@ internal object PhonePermissionBridge {
     private var projectionWaiter: CompletableDeferred<ProjectionConsent?>? = null
     private var permWaiter: CompletableDeferred<Map<String, Boolean>>? = null
     private var pickerWaiter: CompletableDeferred<Uri?>? = null
+    private var vpnWaiter: CompletableDeferred<Boolean>? = null
+    private var batteryWaiter: CompletableDeferred<Boolean>? = null
+
+    fun isBatteryOptimizationIgnored(context: Context): Boolean = runCatching {
+        val pm = context.getSystemService(PowerManager::class.java)
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+
+    /**
+     * 请求系统官方「忽略电池优化 / 允许后台无限制运行」弹窗，防止 MIUI/HyperOS/ColorOS 切后台后冻结 VPN 抓包线程。
+     */
+    suspend fun requestBatteryOptimizationExemption(context: Context, timeoutMs: Long = 30_000L): Boolean {
+        if (isBatteryOptimizationIgnored(context)) return true
+        val waiter = CompletableDeferred<Boolean>()
+        synchronized(lock) {
+            batteryWaiter?.complete(false)
+            batteryWaiter = waiter
+        }
+        val intent = Intent(context, PhonePermissionActivity::class.java)
+            .putExtra(PhonePermissionActivity.EXTRA_MODE, PhonePermissionActivity.MODE_BATTERY_EXEMPT)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { launchHostIntent(context, intent); true }.getOrDefault(false)
+        if (!launched) {
+            deliverBatteryExemption(false)
+            return false
+        }
+        return withTimeoutOrNull(timeoutMs) { waiter.await() } == true || isBatteryOptimizationIgnored(context)
+    }
+
+    /**
+     * 申请系统 VPN 授权（调用官方 `VpnService.prepare` 弹窗）：
+     * - 若系统已授过权则立即返回 `true`（不弹窗）；
+     * - 否则通过透明桥接 Activity 弹出系统官方 VPN 确认框，等待用户同意或取消。
+     */
+    suspend fun requestVpnConsent(context: Context, timeoutMs: Long = 45_000L): Boolean {
+        val prep = runCatching { VpnService.prepare(context) }.getOrNull()
+        if (prep == null) return true
+
+        val waiter = CompletableDeferred<Boolean>()
+        synchronized(lock) {
+            vpnWaiter?.complete(false)
+            vpnWaiter = waiter
+        }
+        val intent = Intent(context, PhonePermissionActivity::class.java)
+            .putExtra(PhonePermissionActivity.EXTRA_MODE, PhonePermissionActivity.MODE_VPN_CONSENT)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { launchHostIntent(context, intent); true }.getOrDefault(false)
+        if (!launched) {
+            deliverVpnConsent(false)
+            return false
+        }
+        return withTimeoutOrNull(timeoutMs) { waiter.await() } == true
+    }
 
     suspend fun requestScreenCapture(context: Context, timeoutMs: Long = 45_000L): ProjectionConsent? {
         val waiter = CompletableDeferred<ProjectionConsent?>()
@@ -112,6 +168,20 @@ internal object PhonePermissionBridge {
             pickerWaiter = null
         }
     }
+
+    internal fun deliverVpnConsent(granted: Boolean) {
+        synchronized(lock) {
+            vpnWaiter?.complete(granted)
+            vpnWaiter = null
+        }
+    }
+
+    internal fun deliverBatteryExemption(granted: Boolean) {
+        synchronized(lock) {
+            batteryWaiter?.complete(granted)
+            batteryWaiter = null
+        }
+    }
 }
 
 class PhonePermissionActivity : Activity() {
@@ -123,10 +193,14 @@ class PhonePermissionActivity : Activity() {
         const val MODE_PROJECTION = "projection"
         const val MODE_PERMISSIONS = "permissions"
         const val MODE_PICK_FILE = "pick_file"
+        const val MODE_VPN_CONSENT = "vpn_consent"
+        const val MODE_BATTERY_EXEMPT = "battery_exempt"
 
         private const val REQ_PROJECTION = 5001
         private const val REQ_PERMS = 5002
         private const val REQ_PICK = 5003
+        private const val REQ_VPN = 5004
+        private const val REQ_BATTERY = 5005
     }
 
     private var dispatchedMode: String = ""
@@ -172,6 +246,39 @@ class PhonePermissionActivity : Activity() {
                 @Suppress("DEPRECATION")
                 startActivityForResult(pick, REQ_PICK)
             }
+            MODE_VPN_CONSENT -> {
+                val prep = runCatching { VpnService.prepare(this) }.getOrNull()
+                if (prep == null) {
+                    PhonePermissionBridge.deliverVpnConsent(true)
+                    finish()
+                    return
+                }
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(prep, REQ_VPN)
+                }.onFailure {
+                    PhonePermissionBridge.deliverVpnConsent(false)
+                    finish()
+                }
+            }
+            MODE_BATTERY_EXEMPT -> {
+                if (PhonePermissionBridge.isBatteryOptimizationIgnored(this)) {
+                    PhonePermissionBridge.deliverBatteryExemption(true)
+                    finish()
+                    return
+                }
+                val reqIntent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                )
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(reqIntent, REQ_BATTERY)
+                }.onFailure {
+                    PhonePermissionBridge.deliverBatteryExemption(false)
+                    finish()
+                }
+            }
             else -> finish()
         }
     }
@@ -190,6 +297,14 @@ class PhonePermissionActivity : Activity() {
             }
             REQ_PICK -> {
                 PhonePermissionBridge.deliverPickedUri(if (resultCode == RESULT_OK) data?.data else null)
+                finish()
+            }
+            REQ_VPN -> {
+                PhonePermissionBridge.deliverVpnConsent(resultCode == RESULT_OK)
+                finish()
+            }
+            REQ_BATTERY -> {
+                PhonePermissionBridge.deliverBatteryExemption(PhonePermissionBridge.isBatteryOptimizationIgnored(this))
                 finish()
             }
         }
@@ -216,6 +331,8 @@ class PhonePermissionActivity : Activity() {
                 MODE_PROJECTION -> PhonePermissionBridge.deliverProjection(null)
                 MODE_PERMISSIONS -> PhonePermissionBridge.deliverPermissions(emptyMap())
                 MODE_PICK_FILE -> PhonePermissionBridge.deliverPickedUri(null)
+                MODE_VPN_CONSENT -> PhonePermissionBridge.deliverVpnConsent(false)
+                MODE_BATTERY_EXEMPT -> PhonePermissionBridge.deliverBatteryExemption(PhonePermissionBridge.isBatteryOptimizationIgnored(this))
             }
         }
         super.onDestroy()

@@ -167,7 +167,7 @@ fun SettingsSheet(
                 }
             }
         } else {
-            page = null
+            page = page?.let { PARENT_PAGE[it] }
             modelSub = null
             modelReturnSub = null
         }
@@ -302,6 +302,41 @@ fun SettingsSheet(
                                     }
                                 },
                             )
+                            "general" -> SettingsGroupMenu(
+                                items = listOf(
+                                    Triple("appearance", tr("外观与交互"), tr("输入框样式、背景图、模糊/亮度、文字颜色、旋转")),
+                                    Triple("language", tr("语言"), trf("当前：{0}", AppSettings.language.value.displayName)),
+                                    Triple("voice", tr("语音输入"), tr("云端语音转写配置")),
+                                ),
+                                onOpen = { page = it },
+                            )
+                            "extensions" -> SettingsGroupMenu(
+                                items = listOf(
+                                    Triple("memory", tr("记忆"), tr("增删改用户记忆")),
+                                    Triple("skills", tr("技能"), tr("技能列表与触发说明")),
+                                    Triple("plugins", tr("内置插件"), tr("开关与用途说明")),
+                                    Triple("mcp", tr("MCP 服务"), tr("外部 MCP 的增删与开关")),
+                                    Triple("phone", tr("手机操控"), tr("总开关、权限、能力、黑名单、确认与产物")),
+                                    Triple("netinspect", tr("流量只读分析"), tr("内置只读网络分析：排除本软件、自动脱敏、AI 实时诊断")),
+                                ),
+                                onOpen = { page = it },
+                            )
+                            "runtime" -> SettingsGroupMenu(
+                                items = listOf(
+                                    Triple("kernel", tr("内核设置"), tr("重试、权限、智能体")),
+                                    Triple("env", tr("运行环境"), tr("Linux 兼容环境、语言软件包")),
+                                ),
+                                onOpen = { page = it },
+                            )
+                            "data" -> SettingsGroupMenu(
+                                items = listOf(
+                                    Triple("archive", tr("已归档会话"), tr("恢复或永久删除")),
+                                    Triple("transfer", tr("文件传输"), tr("导入到工作区、导出到手机 Download")),
+                                    Triple("storage", tr("存储空间管理"), tr("查看占用分布、清理缓存与孤立目录")),
+                                ),
+                                onOpen = { page = it },
+                            )
+                            "about" -> AboutUpdateSection(onOpenDiagnostics = { page = "diag" })
                             "language" -> LanguageSection()
                             "appearance" -> AppearanceSection()
                             "memory" -> MemorySection(vm)
@@ -313,6 +348,7 @@ fun SettingsSheet(
                             "transfer" -> FileTransferSection(vm, onOpenFileManager = onOpenFileManager)
                             "storage" -> StorageSection(vm)
                             "phone" -> PhoneControlSettings(vm)
+                            "netinspect" -> NetInspectSection(vm, onDismissSettings = onDismiss)
                             "kernel" -> KernelSettingsSection(vm)
                             "voice" -> VoiceSection(context)
                             "diag" -> DiagnosticsSection()
@@ -386,55 +422,53 @@ internal fun <T> AnimatedContentTransitionScope<T>.horizontalSlide(forward: Bool
             )
     }
 
-private val PAGE_TITLES = mapOf(
-    "language" to tr("语言"),
-    "appearance" to tr("外观与交互"),
-    "model" to tr("模型服务"),
-    "memory" to tr("记忆"),
-    "skills" to tr("技能"),
-    "plugins" to tr("内置插件"),
-    "mcp" to tr("MCP 服务"),
-    "archive" to tr("已归档会话"),
-    "env" to tr("运行环境"),
-    "transfer" to tr("文件传输"),
-    "storage" to tr("存储空间管理"),
-    "phone" to tr("手机操控"),
-    "kernel" to tr("内核设置"),
-    "voice" to tr("语音输入"),
-    "diag" to tr("诊断"),
+private val PARENT_PAGE = mapOf(
+    "appearance" to "general",
+    "language" to "general",
+    "voice" to "general",
+    "memory" to "extensions",
+    "skills" to "extensions",
+    "plugins" to "extensions",
+    "mcp" to "extensions",
+    "phone" to "extensions",
+    "netinspect" to "extensions",
+    "kernel" to "runtime",
+    "env" to "runtime",
+    "archive" to "data",
+    "transfer" to "data",
+    "storage" to "data",
+    "diag" to "about",
 )
 
-/**
- * 设置主列表。
- *
- * 原来六组设置挤在一个长滚动页里，手机上要滑很久才能找到目标项，
- * 且「内核设置」那种大块会把上面的开关挤到视线外。拆成二级：
- * 这里只放入口，内容在各自子页。
- */
+private val PAGE_TITLES = mapOf(
+    "general" to "通用与外观",
+    "extensions" to "能力与扩展",
+    "runtime" to "运行与内核",
+    "data" to "数据与文件",
+    "about" to "关于与更新",
+    "language" to "语言",
+    "appearance" to "外观与交互",
+    "model" to "模型服务",
+    "memory" to "记忆",
+    "skills" to "技能",
+    "plugins" to "内置插件",
+    "mcp" to "MCP 服务",
+    "archive" to "已归档会话",
+    "env" to "运行环境",
+    "transfer" to "文件传输",
+    "storage" to "存储空间管理",
+    "phone" to "手机操控",
+    "netinspect" to "流量只读分析",
+    "kernel" to "内核设置",
+    "voice" to "语音输入",
+    "diag" to "诊断",
+)
+
 @Composable
-private fun SettingsHome(
-    exiting: Boolean,
+private fun SettingsGroupMenu(
+    items: List<Triple<String, String, String>>,
     onOpen: (String) -> Unit,
-    onExitApp: () -> Unit,
 ) {
-    val activeLang = AppSettings.language.value
-    val items = listOf(
-        Triple("model", tr("模型服务"), tr("模型库、供应商、添加与探测")),
-        Triple("appearance", tr("外观与交互"), tr("输入框样式、背景图、模糊/亮度、文字颜色、旋转")),
-        Triple("language", tr("语言"), trf("当前：{0}", activeLang.displayName)),
-        Triple("memory", tr("记忆"), tr("增删改用户记忆")),
-        Triple("skills", tr("技能"), tr("技能列表与触发说明")),
-        Triple("plugins", tr("内置插件"), tr("开关与用途说明")),
-        Triple("mcp", tr("MCP 服务"), tr("外部 MCP 的增删与开关")),
-        Triple("archive", tr("已归档会话"), tr("恢复或永久删除")),
-        Triple("env", tr("运行环境"), tr("Linux 兼容环境、语言软件包")),
-        Triple("transfer", tr("文件传输"), tr("导入到工作区、导出到手机 Download")),
-        Triple("storage", tr("存储空间管理"), tr("查看占用分布、清理缓存与孤立目录")),
-        Triple("phone", tr("手机操控"), tr("总开关、权限、能力、黑名单、确认与产物")),
-        Triple("kernel", tr("内核设置"), tr("重试、权限、智能体")),
-        Triple("voice", tr("语音输入"), tr("云端语音转写配置")),
-        Triple("diag", tr("诊断"), tr("崩溃与环境日志、导出")),
-    )
     Column(modifier = Modifier.fillMaxWidth()) {
         items.forEach { (key, title, sub) ->
             Row(
@@ -466,6 +500,29 @@ private fun SettingsHome(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
+    }
+}
+
+/**
+ * 设置主列表（精简为 6 个分类入口，细项下沉至各自子页）。
+ */
+@Composable
+private fun SettingsHome(
+    exiting: Boolean,
+    onOpen: (String) -> Unit,
+    onExitApp: () -> Unit,
+) {
+    val activeLang = AppSettings.language.value
+    val items = listOf(
+        Triple("model", tr("模型服务"), tr("模型库、供应商、添加与探测")),
+        Triple("general", tr("通用与外观"), trf("外观、语言（{0}）、语音输入", activeLang.displayName)),
+        Triple("extensions", tr("能力与扩展"), tr("记忆、技能、内置插件、MCP、手机操控")),
+        Triple("runtime", tr("运行与内核"), tr("内核设置、Linux 环境与软件包")),
+        Triple("data", tr("数据与文件"), tr("归档会话、文件传输、存储空间")),
+        Triple("about", tr("关于与更新"), trf("v{0} · 检查更新与诊断日志", com.hxy.codeforge.BuildConfig.VERSION_NAME)),
+    )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsGroupMenu(items = items, onOpen = onOpen)
 
         // 最后一行：主动终止内核与服务并杀死当前进程退出程序
         Row(

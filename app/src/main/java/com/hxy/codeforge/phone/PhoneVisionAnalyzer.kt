@@ -138,6 +138,61 @@ internal object PhoneVisionAnalyzer {
         return copy
     }
 
+    /**
+     * Set-of-Marks（SoM）：在分析截图上叠加坐标网格与交互控件编号标签（`n1..nN`），
+     * 让视觉模型既能直接输出控件 `ref`（如 `n12`），也能结合真实物理坐标 `[x, y]` 精准定位。
+     */
+    fun withSetOfMarks(
+        source: Bitmap,
+        nodes: List<UiNodeSnapshot>,
+        coordWidth: Int = source.width,
+        coordHeight: Int = source.height,
+    ): Bitmap {
+        val annotated = withCoordinateGrid(source, coordWidth, coordHeight)
+        val interactive = nodes.filter {
+            it.clickable || it.longClickable || it.editable || it.checkable || it.scrollable
+        }.take(45)
+        if (interactive.isEmpty()) return annotated
+
+        val canvas = Canvas(annotated)
+        val sx = annotated.width.toFloat() / coordWidth.coerceAtLeast(1).toFloat()
+        val sy = annotated.height.toFloat() / coordHeight.coerceAtLeast(1).toFloat()
+
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 217, 119, 87)
+            style = Paint.Style.STROKE
+            strokeWidth = max(2f, annotated.width / 360f)
+        }
+        val tagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 217, 119, 87)
+            style = Paint.Style.FILL
+        }
+        val tagTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = max(14f, annotated.width / 52f)
+            isFakeBoldText = true
+        }
+        val padH = 5f
+        val padV = 3f
+        val tagH = tagTextPaint.textSize + padV * 2f
+
+        for (n in interactive) {
+            val l = (n.left * sx).coerceIn(0f, annotated.width.toFloat())
+            val t = (n.top * sy).coerceIn(0f, annotated.height.toFloat())
+            val r = (n.right * sx).coerceIn(l, annotated.width.toFloat())
+            val b = (n.bottom * sy).coerceIn(t, annotated.height.toFloat())
+            if (r - l < 8f || b - t < 8f) continue
+            canvas.drawRect(l, t, r, b, boxPaint)
+            val tw = tagTextPaint.measureText(n.ref)
+            val tagW = tw + padH * 2f
+            val tx = l.coerceIn(0f, (annotated.width - tagW).coerceAtLeast(0f))
+            val ty = t.coerceIn(0f, (annotated.height - tagH).coerceAtLeast(0f))
+            canvas.drawRect(tx, ty, tx + tagW, ty + tagH, tagBgPaint)
+            canvas.drawText(n.ref, tx + padH, ty + tagTextPaint.textSize + padV - 2f, tagTextPaint)
+        }
+        return annotated
+    }
+
     suspend fun analyzeBitmap(
         bitmap: Bitmap,
         question: String,
@@ -146,6 +201,7 @@ internal object PhoneVisionAnalyzer {
         config: VisionModelConfig?,
         screenWidth: Int = bitmap.width,
         screenHeight: Int = bitmap.height,
+        nodes: List<UiNodeSnapshot> = emptyList(),
     ): Result<String> = withContext(Dispatchers.IO) {
         if (config == null || config.baseUrl.isBlank() || config.model.isBlank() || config.apiKey.isBlank()) {
             return@withContext Result.failure(
@@ -154,7 +210,11 @@ internal object PhoneVisionAnalyzer {
         }
         val realW = screenWidth.coerceAtLeast(1)
         val realH = screenHeight.coerceAtLeast(1)
-        val prepared = if (drawGrid) withCoordinateGrid(bitmap, realW, realH) else bitmap
+        val prepared = when {
+            drawGrid && nodes.isNotEmpty() -> withSetOfMarks(bitmap, nodes, realW, realH)
+            drawGrid -> withCoordinateGrid(bitmap, realW, realH)
+            else -> bitmap
+        }
         val jpegBytes = try {
             encodeScaledJpeg(prepared, maxDimension = 1280, quality = DEFAULT_SCREENSHOT_JPEG_QUALITY)
         } finally {
@@ -163,7 +223,11 @@ internal object PhoneVisionAnalyzer {
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val prompt = buildString {
             appendLine("请结合这张 Android 手机屏幕截图（图像分辨率 ${bitmap.width}x${bitmap.height}，真实触控屏幕分辨率 ${realW}x${realH} 像素）回答问题。")
-            appendLine("若需要指出点击或交互目标，请严格按照网格标注与真实屏幕坐标系 [${realW}x${realH}] 给出像素坐标 [x, y]，以及可见文字与页面状态。")
+            if (drawGrid && nodes.isNotEmpty()) {
+                appendLine("图中橙色边框与标号（n1、n2…）对应可直接传入 ui_click(ref=...) 的交互控件；若目标有标号请优先指出对应 ref 编号，同时也按真实屏幕坐标系 [${realW}x${realH}] 给出像素坐标 [x, y]。")
+            } else {
+                appendLine("若需要指出点击或交互目标，请严格按照网格标注与真实屏幕坐标系 [${realW}x${realH}] 给出像素坐标 [x, y]，以及可见文字与页面状态。")
+            }
             if (question.isNotBlank()) {
                 appendLine("任务问题：$question")
             }

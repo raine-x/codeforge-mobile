@@ -41,13 +41,14 @@ enum class PhoneConfirmRule(
     val label: String,
     val summary: String,
     val defaultEnabled: Boolean,
+    val alwaysRequired: Boolean = false,
 ) {
     SEND_MESSAGE("confirm_send_message", "发送消息与对外分享", "发送短信或调起对外分享前请求确认", true),
     DELETE_FILE("confirm_delete_file", "删除文件", "删除手机或工作区文件前请求确认", true),
     PAYMENT("confirm_payment", "支付与转账操作", "识别到支付、转账、付款或结账动作前请求确认", true),
     CALL_DIAL("confirm_call_dial", "拨打电话", "调起拨号盘或拨出号码前请求确认", true),
     CLOSE_APP("confirm_close_app", "关闭应用", "通过最近任务关闭后台应用前请求确认", false),
-    SYSTEM_SETTINGS("confirm_system_settings", "修改系统设置", "更改音量、亮度、旋转、勿扰或网络开关前请求确认", false),
+    SYSTEM_SETTINGS("confirm_system_settings", "修改系统设置", "更改音量、亮度、旋转、勿扰、休眠或网络开关前每次请求用户确认", true, alwaysRequired = true),
 }
 
 /** 随机点击延时与按压时长档位（兼顾防失效与拟人节奏）。 */
@@ -83,9 +84,11 @@ data class PhoneControlConfig(
     val clickDelayPreset: PhoneClickDelayPreset = PhoneClickDelayPreset.BALANCED,
     val autoReturnToAppOnFinish: Boolean = true,
     val autoStopOnCompletion: Boolean = true,
+    val autoSkipPopups: Boolean = false,
 ) {
     fun isCapabilityEnabled(cap: PhoneCapability): Boolean = capabilities[cap] ?: cap.defaultEnabled
-    fun isConfirmationRequired(rule: PhoneConfirmRule): Boolean = confirmations[rule] ?: rule.defaultEnabled
+    fun isConfirmationRequired(rule: PhoneConfirmRule): Boolean =
+        rule.alwaysRequired || (confirmations[rule] ?: rule.defaultEnabled)
 }
 
 /** 任务运行态。 */
@@ -210,6 +213,7 @@ data class ScreenSnapshot(
     val nodes: List<UiNodeSnapshot>,
     val truncated: Boolean = false,
     val capturedAtMs: Long = System.currentTimeMillis(),
+    val windowCount: Int = 1,
 )
 
 /** 可选视觉模型配置（来自内核当前模型 + 供应商密钥，仅用于辅助 screen_analyze）。 */

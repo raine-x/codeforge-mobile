@@ -24,6 +24,7 @@ object PhoneControlPrefs {
     private const val KEY_CLICK_DELAY_PRESET = "click_delay_preset"
     private const val KEY_AUTO_RETURN_APP = "auto_return_to_app_on_finish"
     private const val KEY_AUTO_STOP_COMPLETION = "auto_stop_on_completion"
+    private const val KEY_AUTO_SKIP_POPUPS = "auto_skip_popups"
     private const val KEY_MIGRATED_V2 = "migrated_v2"
 
     private val _config = MutableStateFlow(PhoneControlConfig())
@@ -87,6 +88,7 @@ object PhoneControlPrefs {
             clickDelayPreset = PhoneClickDelayPreset.fromKey(sp.getString(KEY_CLICK_DELAY_PRESET, null)),
             autoReturnToAppOnFinish = sp.getBoolean(KEY_AUTO_RETURN_APP, true),
             autoStopOnCompletion = sp.getBoolean(KEY_AUTO_STOP_COMPLETION, true),
+            autoSkipPopups = sp.getBoolean(KEY_AUTO_SKIP_POPUPS, false),
         )
     }
 
@@ -177,6 +179,12 @@ object PhoneControlPrefs {
     fun setAutoStopOnCompletion(context: Context, enabled: Boolean) {
         val sp = requirePrefs(context) ?: return
         sp.edit().putBoolean(KEY_AUTO_STOP_COMPLETION, enabled).apply()
+        _config.value = readConfig(sp)
+    }
+
+    fun setAutoSkipPopups(context: Context, enabled: Boolean) {
+        val sp = requirePrefs(context) ?: return
+        sp.edit().putBoolean(KEY_AUTO_SKIP_POPUPS, enabled).apply()
         _config.value = readConfig(sp)
     }
 

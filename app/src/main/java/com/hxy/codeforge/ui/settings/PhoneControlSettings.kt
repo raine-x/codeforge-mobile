@@ -60,6 +60,7 @@ import com.hxy.codeforge.phone.PhoneCapability
 import com.hxy.codeforge.phone.PhoneClickDelayPreset
 import com.hxy.codeforge.phone.PhoneConfirmRule
 import com.hxy.codeforge.phone.PhoneControlPrefs
+import com.hxy.codeforge.phone.PhoneMacroRecorder
 import com.hxy.codeforge.phone.PhoneMcpStatus
 import com.hxy.codeforge.phone.PhoneMediaController
 import com.hxy.codeforge.phone.PhoneObservationService
@@ -103,6 +104,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     val taskState by PhoneTaskController.state.collectAsStateWithLifecycle()
     val artifacts by PhoneArtifactStore.artifacts.collectAsStateWithLifecycle()
     val appSkills by PhoneAppSkillStore.skills.collectAsStateWithLifecycle()
+    val recorderState by PhoneMacroRecorder.state.collectAsStateWithLifecycle()
     val mcpStatus by PhoneRuntime.mcpStatus.collectAsStateWithLifecycle()
 
     var perms by remember { mutableStateOf(PhoneSystemCapabilities.permissionSnapshot(context)) }
@@ -519,11 +521,14 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     )
     PhoneConfirmRule.entries.forEach { rule ->
         val checked = config.isConfirmationRequired(rule)
+        val locked = rule.alwaysRequired
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .noRippleClickable { PhoneControlPrefs.setConfirmRule(context, rule, !checked) }
+                .noRippleClickable {
+                    if (!locked) PhoneControlPrefs.setConfirmRule(context, rule, !checked)
+                }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -541,7 +546,10 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             }
             Switch(
                 checked = checked,
-                onCheckedChange = { PhoneControlPrefs.setConfirmRule(context, rule, it) },
+                enabled = !locked,
+                onCheckedChange = {
+                    if (!locked) PhoneControlPrefs.setConfirmRule(context, rule, it)
+                },
                 colors = SwitchDefaults.colors(checkedTrackColor = Clay),
             )
         }
@@ -598,6 +606,90 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                 onCheckedChange = { PhoneControlPrefs.setAllowSkillSelfLearning(context, it) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Clay),
             )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("自动跳过开屏广告与青少年弹窗"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = tr("观察屏幕时遇到明显的「跳过广告」或青少年提示，自动点掉再返回目标页面。"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = config.autoSkipPopups,
+                onCheckedChange = { PhoneControlPrefs.setAutoSkipPopups(context, it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Clay),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = tr("示范录制（手动演示一遍，自动生成可复放技能）"),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = if (recorderState.recording) {
+                trf("录制中：已采集 {0} 步（自动脱敏输入内容）", recorderState.steps.size)
+            } else {
+                tr("点击开始后去目标 App 操作一遍，回来点停止即可沉淀为可复放的自定义技能。")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (recorderState.recording) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!recorderState.recording) {
+                PillButton(
+                    label = tr("开始示范录制"),
+                    highlighted = true,
+                    onClick = {
+                        if (!perms.accessibilityEnabled) {
+                            statusFeedback = tr("请先开启「CodeForge 手机操控」无障碍服务后再录制示范")
+                        } else {
+                            PhoneMacroRecorder.startRecording()
+                            statusFeedback = tr("示范录制已开始：请切到目标应用手动操作一遍")
+                        }
+                    },
+                )
+            } else {
+                PillButton(
+                    label = tr("停止并保存技能"),
+                    highlighted = true,
+                    onClick = {
+                        PhoneMacroRecorder.stopAndSaveSkill()
+                            .onSuccess { skill ->
+                                statusFeedback = trf("已将示范保存为应用技能「{0}」", skill.name)
+                            }
+                            .onFailure { err ->
+                                statusFeedback = err.message ?: tr("保存示范失败")
+                            }
+                    },
+                )
+                PillButton(
+                    label = tr("取消录制"),
+                    highlighted = false,
+                    onClick = {
+                        PhoneMacroRecorder.cancelRecording()
+                        statusFeedback = tr("已取消示范录制")
+                    },
+                )
+            }
         }
         Spacer(Modifier.height(10.dp))
         val enabledSkillCount = appSkills.count { it.enabled }

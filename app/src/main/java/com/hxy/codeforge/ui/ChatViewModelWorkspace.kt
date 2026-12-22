@@ -72,7 +72,10 @@ internal fun ChatViewModel.buildWireText(userText: String, elements: List<Picked
         )
     }
     sb.append('\n').append('\n').append(CLIENT_CAPABILITY_PROMPT)
-    if (com.hxy.codeforge.phone.PhoneControlPrefs.config.value.masterEnabled &&
+    val isTrafficTurn = needsTrafficMcp(userText)
+    if (isTrafficTurn) {
+        sb.append("\n\n（本轮为内置流量只读分析任务：请直接调用 traffic.net_traffic_inspect 工具自动申请系统 VPN、添加目标应用并实时抓取分析；无需开启 @phone，严禁要求用户去设置页手动打开。）")
+    } else if (com.hxy.codeforge.phone.PhoneControlPrefs.config.value.masterEnabled &&
         !com.hxy.codeforge.phone.PhoneTaskController.isExplicitPhoneTurn() &&
         !com.hxy.codeforge.phone.PhoneTaskController.isPhoneControlLikelyNeeded(userText)
     ) {
@@ -222,31 +225,149 @@ fun ChatViewModel.clearEdit() {
     }
 }
 
+/** 入站批量分享的单个暂存文件条目。 */
+data class IncomingShareFile(
+    val stagedPath: String,
+    val displayName: String,
+    val sizeBytes: Long,
+)
+
+/** 入站分享待处理状态：支持一键批量透传至当前工作区 `imports/`、引用路径或装入输入卡附件。 */
+data class IncomingShareState(
+    val files: List<IncomingShareFile>,
+    val text: String? = null,
+    val skippedCount: Int = 0,
+    val busy: Boolean = false,
+) {
+    val totalBytes: Long get() = files.sumOf { it.sizeBytes }
+}
+
+/** 剥离暂存文件名前置时间戳（`1797..._foo.pdf` -> `foo.pdf`）用于清晰展示。 */
+internal fun cleanStagedDisplayName(stagedPath: String): String {
+    val base = java.io.File(stagedPath).name
+    val idx = base.indexOf('_')
+    return if (idx in 10..15 && base.substring(0, idx).all(Char::isDigit) && idx + 1 < base.length) {
+        base.substring(idx + 1)
+    } else {
+        base
+    }
+}
+
 /**
- * 接收系统分享或文本选中动作，将正文与附件暂存回填至输入卡（不主动新建会话或发送）。
+ * 接收系统分享或文本选中动作：
+ * - 纯文本（如划词 `PROCESS_TEXT`）直接静默回填输入卡；
+ * - 单文件或批量多文件分享则暂存并弹出「一键透传至工作区 / 装入对话附件」面板，支持任意类型与大文件无损透传。
  */
 fun ChatViewModel.onExternalContent(text: CharSequence?, uris: List<Uri>) {
     val body = text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     if (body == null && uris.isEmpty()) return
     viewModelScope.launch {
-        val staged = uris.mapNotNull { uri ->
-            EnvKit.stageUriToOutbox(getApplication(), uri)
-        }
-        val skipped = uris.size - staged.size
-        if (skipped > 0) {
-            _state.update { s ->
-                s.copy(banner = Banner(trf("已跳过 {0} 个无法读取的附件", skipped), isError = true))
+        if (uris.isEmpty()) {
+            _state.update {
+                it.copy(
+                    editText = body,
+                    editAttachments = emptyList(),
+                    editBack = null,
+                    editMessageId = null,
+                    editSeq = ++editSeqCounter,
+                )
             }
+            return@launch
+        }
+        val stagedFiles = uris.mapNotNull { uri ->
+            val path = EnvKit.stageUriToOutbox(getApplication(), uri) ?: return@mapNotNull null
+            val f = java.io.File(path)
+            IncomingShareFile(
+                stagedPath = path,
+                displayName = cleanStagedDisplayName(path),
+                sizeBytes = f.length().coerceAtLeast(0L),
+            )
+        }
+        val skipped = uris.size - stagedFiles.size
+        if (stagedFiles.isEmpty()) {
+            _state.update { s ->
+                s.copy(banner = Banner(trf("已跳过 {0} 个无法读取的附件", skipped.coerceAtLeast(1)), isError = true))
+            }
+            if (body != null) {
+                _state.update {
+                    it.copy(editText = body, editAttachments = emptyList(), editBack = null, editMessageId = null, editSeq = ++editSeqCounter)
+                }
+            }
+            return@launch
         }
         _state.update {
             it.copy(
-                editText = body,
-                editAttachments = staged,
-                editBack = null,
-                editMessageId = null,
-                editSeq = ++editSeqCounter,
+                incomingShare = IncomingShareState(
+                    files = stagedFiles,
+                    text = body,
+                    skippedCount = skipped,
+                ),
             )
         }
+    }
+}
+
+/** 将入站分享文件一键批量透传到当前工作区 `imports/`（不经过大模型、不设客户端体积上限、运行中随时可用）。 */
+fun ChatViewModel.importIncomingShareToWorkspace(quoteToInput: Boolean) {
+    val pending = _state.value.incomingShare ?: return
+    if (pending.busy) return
+    _state.update { it.copy(incomingShare = pending.copy(busy = true)) }
+    viewModelScope.launch {
+        val wsPath = resolveActiveWorkspace().ifBlank { EnvKit.inboxSpace(getApplication()).absolutePath }
+        val wsDir = java.io.File(wsPath)
+        val importedRels = mutableListOf<String>()
+        withContext(Dispatchers.IO) {
+            pending.files.forEach { item ->
+                val src = java.io.File(item.stagedPath)
+                if (src.isFile) {
+                    val dest = EnvKit.stageOutboxFileToWorkspaceImports(wsDir, src)
+                    if (dest != null) {
+                        importedRels += "imports/${dest.name}"
+                        runCatching { src.delete() }
+                    }
+                }
+            }
+        }
+        _state.update { it.copy(incomingShare = null) }
+        if (importedRels.isEmpty()) {
+            toast(tr("透传到工作区失败，请检查存储空间"), isError = true)
+            return@launch
+        }
+        val wsLabel = _state.value.currentWorkspaceName.ifBlank { tr("当前工作区") }
+        toast(trf("已一键透传 {0} 个文件到「{1}」imports/", importedRels.size, wsLabel))
+        if (quoteToInput) {
+            val refs = importedRels.joinToString(" ") { "@$it" }
+            val combined = listOfNotNull(pending.text?.takeIf { it.isNotBlank() }, refs).joinToString("\n")
+            _state.update {
+                it.copy(
+                    elementInsert = ElementInsert(seq = ++insertSeq, ref = combined),
+                )
+            }
+        }
+    }
+}
+
+/** 将入站分享文件直接装入输入卡待发附件槽。 */
+fun ChatViewModel.attachIncomingShareToComposer() {
+    val pending = _state.value.incomingShare ?: return
+    _state.update {
+        it.copy(
+            incomingShare = null,
+            editText = pending.text,
+            editAttachments = pending.files.map { f -> f.stagedPath },
+            editBack = null,
+            editMessageId = null,
+            editSeq = ++editSeqCounter,
+        )
+    }
+}
+
+/** 取消入站分享并清理临时暂存文件。 */
+fun ChatViewModel.dismissIncomingShare() {
+    val pending = _state.value.incomingShare ?: return
+    _state.update { it.copy(incomingShare = null) }
+    viewModelScope.launch(Dispatchers.IO) {
+        pending.files.forEach { runCatching { java.io.File(it.stagedPath).delete() } }
     }
 }
 

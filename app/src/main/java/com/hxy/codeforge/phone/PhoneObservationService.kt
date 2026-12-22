@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,15 @@ class PhoneObservationService : AccessibilityService() {
     var currentClassName: String = ""
         private set
 
-    private val cachedRefs = HashMap<String, Rect>()
+    private data class CachedRefInfo(
+        val rect: Rect,
+        val text: String,
+        val desc: String,
+        val resourceId: String,
+        val className: String,
+    )
+
+    private val cachedRefs = HashMap<String, CachedRefInfo>()
 
     private val retry = object : Runnable {
         override fun run() {
@@ -157,6 +166,8 @@ class PhoneObservationService : AccessibilityService() {
                 showOverlayBadge("命中黑名单：$label，已停止", isError = true)
             }
         }
+        // 若用户处于「示范录制」模式，采集脱敏后的手动操作事件
+        PhoneMacroRecorder.onAccessibilityEvent(this, event)
 
         val req = pending ?: return
         if (!permitted(req)) {
@@ -250,30 +261,110 @@ class PhoneObservationService : AccessibilityService() {
             ?: currentPackage
 
     /**
-     * 读取并裁剪当前活动窗口控件树，分配 `n1..nN` 短引用并缓存其屏幕矩形。
+     * 按窗口层级（layer 从高到低）收集可见交互窗口根节点：
+     * 排除无障碍悬浮层、输入法与分屏线；若存在外部应用/系统弹窗，优先置顶读取以覆盖权限框与模态弹窗。
+     */
+    private fun collectInteractiveRoots(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val seenWinIds = HashSet<Int>()
+        val allWindows = runCatching { this.windows }.getOrNull().orEmpty()
+        val sorted = allWindows
+            .filter { win ->
+                win.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
+                    win.type == AccessibilityWindowInfo.TYPE_SYSTEM
+            }
+            .sortedWith(compareByDescending<AccessibilityWindowInfo> { it.isActive }.thenByDescending { it.layer })
+        for (win in sorted) {
+            val r = runCatching { win.root }.getOrNull() ?: continue
+            val wPkg = r.packageName?.toString().orEmpty()
+            // 避免把系统状态栏（com.android.systemui 顶部条）或本应用后台窗混进顶层干扰节点
+            if (win.type == AccessibilityWindowInfo.TYPE_SYSTEM && wPkg == "com.android.systemui" && !win.isActive) {
+                continue
+            }
+            if (seenWinIds.add(r.windowId)) {
+                out.add(r)
+            }
+        }
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null && seenWinIds.add(activeRoot.windowId)) {
+            out.add(0, activeRoot)
+        }
+        // 若同时存在其他 App 的活动窗口与 CodeForge 自身窗口，过滤掉后台的 CodeForge 窗口
+        val hasExternal = out.any { it.packageName?.toString() != packageName }
+        return if (hasExternal) {
+            out.filter { it.packageName?.toString() != packageName }.ifEmpty { out }
+        } else {
+            out
+        }
+    }
+
+    /**
+     * 尝试把「可点击容器 + 其内部纯展示型子文本」合并为一条语义标签，
+     * 避免把一张商品卡片/列表项拆成 1 个无字容器 + 3 个孤立 TextView。
+     * 若子树内包含其它独立可交互控件（子按钮/开关/输入框），返回 null 保留原树结构。
+     */
+    private fun collectPureDisplayLabels(container: AccessibilityNodeInfo): String? {
+        if (container.childCount <= 0 || container.childCount > 16) return null
+        val parts = LinkedHashSet<String>()
+        val q = ArrayDeque<AccessibilityNodeInfo>()
+        for (i in 0 until container.childCount) {
+            container.getChild(i)?.let(q::addLast)
+        }
+        var seen = 0
+        while (q.isNotEmpty() && seen++ < 28) {
+            val c = q.removeFirst()
+            if (!c.isVisibleToUser) continue
+            if (c.isClickable || c.isLongClickable || c.isEditable || c.isCheckable || c.isScrollable) {
+                return null
+            }
+            val t = if (c.isPassword) {
+                if (!c.text.isNullOrEmpty()) "[密码已隐藏]" else ""
+            } else {
+                c.text?.toString()?.trim().orEmpty()
+            }
+            val d = c.contentDescription?.toString()?.trim().orEmpty()
+            if (t.isNotEmpty()) parts.add(t.take(48))
+            else if (d.isNotEmpty()) parts.add(d.take(48))
+            for (i in 0 until minOf(c.childCount, 12)) {
+                c.getChild(i)?.let(q::addLast)
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")?.take(120)
+    }
+
+    /**
+     * 读取并裁剪当前活动窗口（及顶层弹窗）控件树，执行屏幕外剪枝、空壳容器剔除与可点击父子文本归并，
+     * 分配 `n1..nN` 短引用并缓存其屏幕矩形与身份指纹（防漂移）。
      */
     suspend fun captureScreenSnapshot(maxNodes: Int = 140): Result<ScreenSnapshot> = withContext(Dispatchers.Main) {
-        val root = rootInActiveWindow
+        val roots = collectInteractiveRoots()
+        val primaryRoot = roots.firstOrNull()
             ?: return@withContext Result.failure(IllegalStateException("当前无法获取活动窗口（可能处于锁屏或过渡动画中）"))
-        val pkg = root.packageName?.toString().orEmpty()
+        val pkg = primaryRoot.packageName?.toString().orEmpty()
         if (PhoneScope.blocked(this@PhoneObservationService, pkg)) {
             val label = PhoneScope.appLabel(this@PhoneObservationService, pkg)
             PhoneTaskController.stop("当前前台应用「$label ($pkg)」位于黑名单中，已停止操作")
             return@withContext Result.failure(IllegalStateException("当前应用「$label」在禁止操控黑名单内"))
         }
         val dm = resources.displayMetrics
+        val screenRect = Rect(0, 0, dm.widthPixels.coerceAtLeast(1), dm.heightPixels.coerceAtLeast(1))
         val cap = maxNodes.coerceIn(20, 240)
         val collected = ArrayList<UiNodeSnapshot>(cap)
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
-        queue.add(root to 0)
+        roots.forEach { r ->
+            val rPkg = r.packageName?.toString().orEmpty()
+            if (!PhoneScope.blocked(this@PhoneObservationService, rPkg)) {
+                queue.add(r to 0)
+            }
+        }
         var visited = 0
         var truncated = false
-        val newRefs = HashMap<String, Rect>()
+        val newRefs = HashMap<String, CachedRefInfo>()
 
         while (queue.isNotEmpty()) {
             val (node, depth) = queue.removeFirst()
             visited++
-            if (visited > 500) {
+            if (visited > 1800) {
                 truncated = true
                 break
             }
@@ -281,8 +372,12 @@ class PhoneObservationService : AccessibilityService() {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             val hasArea = rect.width() > 0 && rect.height() > 0
+            // 屏幕外整棵子树剪枝（跳过零面积容器本身，但保留根节点继续向下）
+            if (depth > 0 && hasArea && !Rect.intersects(rect, screenRect)) {
+                continue
+            }
 
-            val rawText = if (node.isPassword) {
+            var rawText = if (node.isPassword) {
                 if (!node.text.isNullOrEmpty()) "[密码已隐藏]" else ""
             } else {
                 node.text?.toString()?.trim().orEmpty()
@@ -291,16 +386,30 @@ class PhoneObservationService : AccessibilityService() {
             val resId = node.viewIdResourceName?.substringAfter(":id/")?.take(48).orEmpty()
             val cls = node.className?.toString()?.substringAfterLast('.')?.take(32).orEmpty()
 
-            val meaningful = hasArea && (
-                rawText.isNotEmpty() ||
-                    desc.isNotEmpty() ||
-                    resId.isNotEmpty() ||
-                    node.isClickable ||
-                    node.isEditable ||
-                    node.isScrollable ||
-                    node.isCheckable ||
-                    node.isFocused
-                )
+            val isInteractive = node.isClickable ||
+                node.isLongClickable ||
+                node.isEditable ||
+                node.isScrollable ||
+                node.isCheckable ||
+                node.isFocused
+
+            // 语义归并：若可点击/可勾选容器自身无文字，且子孙全是纯展示文本，则合并子文本并跳过展开其纯展示子树
+            var mergedChildren = false
+            if ((node.isClickable || node.isLongClickable || node.isCheckable) &&
+                !node.isScrollable &&
+                !node.isEditable &&
+                rawText.isEmpty() &&
+                desc.isEmpty()
+            ) {
+                val merged = collectPureDisplayLabels(node)
+                if (!merged.isNullOrEmpty()) {
+                    rawText = merged
+                    mergedChildren = true
+                }
+            }
+
+            // 剔除空壳容器：仅靠 resourceId 但无文本、无描述且不可交互的 ViewGroup 不占名额
+            val meaningful = hasArea && (rawText.isNotEmpty() || desc.isNotEmpty() || isInteractive)
 
             if (meaningful) {
                 if (collected.size >= cap) {
@@ -308,14 +417,22 @@ class PhoneObservationService : AccessibilityService() {
                     break
                 }
                 val ref = "n${collected.size + 1}"
-                newRefs[ref] = Rect(rect)
+                val clippedText = rawText.take(120)
+                val clippedDesc = desc.take(120)
+                newRefs[ref] = CachedRefInfo(
+                    rect = Rect(rect),
+                    text = clippedText,
+                    desc = clippedDesc,
+                    resourceId = resId,
+                    className = cls,
+                )
                 collected.add(
                     UiNodeSnapshot(
                         ref = ref,
                         packageName = node.packageName?.toString().orEmpty(),
                         className = cls,
-                        text = rawText.take(120),
-                        contentDesc = desc.take(120),
+                        text = clippedText,
+                        contentDesc = clippedDesc,
                         resourceId = resId,
                         left = rect.left,
                         top = rect.top,
@@ -336,37 +453,41 @@ class PhoneObservationService : AccessibilityService() {
                 )
             }
 
-            val childLimit = minOf(node.childCount, 40)
-            for (i in 0 until childLimit) {
-                node.getChild(i)?.let { queue.addLast(it to depth + 1) }
+            if (!mergedChildren) {
+                val childLimit = minOf(node.childCount, 60)
+                for (i in 0 until childLimit) {
+                    node.getChild(i)?.let { queue.addLast(it to depth + 1) }
+                }
             }
         }
 
         cachedRefs.clear()
         cachedRefs.putAll(newRefs)
         currentPackage = pkg
-        val signature = computeSnapshotSignature(pkg, root.windowId, collected)
+        val signature = computeSnapshotSignature(pkg, primaryRoot.windowId, collected)
         Result.success(
             ScreenSnapshot(
                 packageName = pkg,
                 appLabel = PhoneScope.appLabel(this@PhoneObservationService, pkg),
                 className = currentClassName,
-                windowId = root.windowId,
+                windowId = primaryRoot.windowId,
                 screenWidth = dm.widthPixels,
                 screenHeight = dm.heightPixels,
                 signature = signature,
                 nodes = collected,
                 truncated = truncated,
+                windowCount = roots.size,
             ),
         )
     }
 
-    /** 定位目标节点：优先按最新控件树选择器，次之用最近一次快照缓存 `ref`。 */
+    /** 定位目标节点：优先按最新多窗口控件树选择器，次之用带身份防漂移校验的 `ref` 缓存。 */
     data class NodeLookup(
         val node: AccessibilityNodeInfo?,
         val bounds: Rect?,
         val label: String,
         val packageName: String,
+        val drifted: Boolean = false,
     )
 
     suspend fun resolveTarget(
@@ -376,28 +497,92 @@ class PhoneObservationService : AccessibilityService() {
         resourceId: String? = null,
         index: Int = 0,
     ): NodeLookup? = withContext(Dispatchers.Main) {
-        val root = rootInActiveWindow ?: return@withContext null
-        val pkg = root.packageName?.toString().orEmpty()
-        val matchNode = if (!text.isNullOrBlank() || !contentDesc.isNullOrBlank() || !resourceId.isNullOrBlank()) {
-            findMatchingNodes(root, text, contentDesc, resourceId).getOrNull(index.coerceAtLeast(0))
-        } else {
-            null
-        }
-        if (matchNode != null) {
-            val rect = Rect()
-            matchNode.getBoundsInScreen(rect)
-            val label = (matchNode.text ?: matchNode.contentDescription)?.toString().orEmpty()
-            return@withContext NodeLookup(matchNode, rect, label, matchNode.packageName?.toString() ?: pkg)
+        val roots = collectInteractiveRoots()
+        val primaryRoot = roots.firstOrNull() ?: return@withContext null
+        val pkg = primaryRoot.packageName?.toString().orEmpty()
+        if (!text.isNullOrBlank() || !contentDesc.isNullOrBlank() || !resourceId.isNullOrBlank()) {
+            val allMatches = roots.flatMap { r -> findMatchingNodes(r, text, contentDesc, resourceId) }
+            val matchNode = allMatches.getOrNull(index.coerceAtLeast(0))
+            if (matchNode != null) {
+                val rect = Rect()
+                matchNode.getBoundsInScreen(rect)
+                val label = (matchNode.text ?: matchNode.contentDescription)?.toString().orEmpty()
+                return@withContext NodeLookup(matchNode, rect, label, matchNode.packageName?.toString() ?: pkg)
+            }
         }
         if (!ref.isNullOrBlank()) {
             val cached = cachedRefs[ref.trim()]
             if (cached != null) {
-                val atRect = findNodeNearRect(root, cached)
-                val label = (atRect?.text ?: atRect?.contentDescription)?.toString().orEmpty()
-                return@withContext NodeLookup(atRect, cached, label, atRect?.packageName?.toString() ?: pkg)
+                val atRect = roots.firstNotNullOfOrNull { r -> findNodeNearRect(r, cached.rect) }
+                val atText = atRect?.text?.toString()?.trim().orEmpty()
+                val atDesc = atRect?.contentDescription?.toString()?.trim().orEmpty()
+                val atId = atRect?.viewIdResourceName?.substringAfter(":id/").orEmpty()
+                val identityMatches = isRefIdentityConsistent(cached, atText, atDesc, atId)
+                if (atRect != null && identityMatches) {
+                    val label = atText.ifBlank { atDesc }.ifBlank { cached.text.ifBlank { cached.desc } }
+                    return@withContext NodeLookup(atRect, cached.rect, label, atRect.packageName?.toString() ?: pkg)
+                }
+                // 页面微滚/刷新导致位置偏移时，按原缓存的 resourceId / text / desc 自动重新绑定
+                if (cached.resourceId.isNotEmpty() || cached.text.isNotEmpty() || cached.desc.isNotEmpty()) {
+                    val rebound = roots.firstNotNullOfOrNull { r ->
+                        findMatchingNodes(
+                            root = r,
+                            text = cached.text.takeIf { it.isNotEmpty() && !it.contains(" · ") },
+                            contentDesc = cached.desc.takeIf { it.isNotEmpty() },
+                            resourceId = cached.resourceId.takeIf { it.isNotEmpty() },
+                        ).firstOrNull()
+                    }
+                    if (rebound != null) {
+                        val newRect = Rect()
+                        rebound.getBoundsInScreen(newRect)
+                        val label = (rebound.text ?: rebound.contentDescription)?.toString().orEmpty()
+                        return@withContext NodeLookup(rebound, newRect, label, rebound.packageName?.toString() ?: pkg)
+                    }
+                }
+                // 确认该位置控件已完全变成别的元素：返回 drifted=true 避免盲点误操作
+                if (atRect != null && !identityMatches) {
+                    val expected = cached.text.ifBlank { cached.desc }.ifBlank { cached.resourceId }
+                    return@withContext NodeLookup(
+                        node = null,
+                        bounds = null,
+                        label = expected,
+                        packageName = pkg,
+                        drifted = true,
+                    )
+                }
+                // 纯自绘/无节点位置：沿用缓存矩形坐标
+                val label = cached.text.ifBlank { cached.desc }
+                return@withContext NodeLookup(atRect, cached.rect, label, pkg)
             }
         }
         null
+    }
+
+    private fun isRefIdentityConsistent(
+        cached: CachedRefInfo,
+        liveText: String,
+        liveDesc: String,
+        liveId: String,
+    ): Boolean {
+        if (cached.text.isEmpty() && cached.desc.isEmpty() && cached.resourceId.isEmpty()) return true
+        if (cached.resourceId.isNotEmpty() && liveId.isNotEmpty() && cached.resourceId.equals(liveId, ignoreCase = true)) {
+            if (cached.text.isEmpty() || liveText.isEmpty() || cached.text.contains(liveText, ignoreCase = true) || liveText.contains(cached.text, ignoreCase = true)) {
+                return true
+            }
+        }
+        if (cached.text.isNotEmpty() && liveText.isNotEmpty() &&
+            (cached.text.contains(liveText, ignoreCase = true) || liveText.contains(cached.text, ignoreCase = true))
+        ) {
+            return true
+        }
+        if (cached.desc.isNotEmpty() && liveDesc.isNotEmpty() &&
+            (cached.desc.contains(liveDesc, ignoreCase = true) || liveDesc.contains(cached.desc, ignoreCase = true))
+        ) {
+            return true
+        }
+        // 容器合并子文本后 liveText 可能为空，允许继续放行
+        if (liveText.isEmpty() && liveDesc.isEmpty()) return true
+        return false
     }
 
     suspend fun performClickAt(
@@ -558,6 +743,78 @@ class PhoneObservationService : AccessibilityService() {
         if (PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
         overlay?.showSwipe(x1, y1, x2, y2, durationMs, label)
         dispatchSingleStroke(x1, y1, x2, y2, durationMs.coerceIn(60L, 2500L))
+    }
+
+    /** 双指缩放手势（地图、相册、PDF 放大/缩小）：并发派发两条对称触摸轨迹。 */
+    suspend fun performPinch(
+        centerX: Float,
+        centerY: Float,
+        zoomIn: Boolean,
+        distancePx: Float = 240f,
+        durationMs: Long = 420L,
+    ): Boolean = withContext(Dispatchers.Main) {
+        val pkg = foregroundPackage()
+        if (pkg.isNotBlank() && PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
+        val dm = resources.displayMetrics
+        val maxX = (dm.widthPixels - 16).coerceAtLeast(32).toFloat()
+        val maxY = (dm.heightPixels - 16).coerceAtLeast(32).toFloat()
+        val half = distancePx.coerceIn(80f, minOf(dm.widthPixels, dm.heightPixels) * 0.42f) / 2f
+        val inner = (half * 0.35f).coerceAtLeast(28f)
+        val cx = centerX.coerceIn(half + 16f, (maxX - half).coerceAtLeast(half + 16f))
+        val cy = centerY.coerceIn(half + 16f, (maxY - half).coerceAtLeast(half + 16f))
+
+        val (aStartX, aStartY, aEndX, aEndY) = if (zoomIn) {
+            listOf(cx - inner, cy - inner, cx - half, cy - half)
+        } else {
+            listOf(cx - half, cy - half, cx - inner, cy - inner)
+        }
+        val (bStartX, bStartY, bEndX, bEndY) = if (zoomIn) {
+            listOf(cx + inner, cy + inner, cx + half, cy + half)
+        } else {
+            listOf(cx + half, cy + half, cx + inner, cy + inner)
+        }
+
+        overlay?.showBadge(if (zoomIn) "双指放大" else "双指缩小")
+        val dur = durationMs.coerceIn(180L, 1600L)
+        val p1 = Path().apply { moveTo(aStartX, aStartY); lineTo(aEndX, aEndY) }
+        val p2 = Path().apply { moveTo(bStartX, bStartY); lineTo(bEndX, bEndY) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0L, dur))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0L, dur))
+            .build()
+        val deferred = CompletableDeferred<Boolean>()
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    deferred.complete(true)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    deferred.complete(false)
+                }
+            },
+            handler,
+        )
+        if (!dispatched) return@withContext false
+        withTimeoutOrNull(dur + 2_500L) { deferred.await() } ?: false
+    }
+
+    /** 滑块按百分比拖动（进度条、音量/亮度滑条、筛选区间滑块）。 */
+    suspend fun performSeek(
+        bounds: Rect,
+        percent: Float,
+        durationMs: Long = 320L,
+    ): Boolean = withContext(Dispatchers.Main) {
+        if (bounds.isEmpty || bounds.width() < 8) return@withContext false
+        val p = percent.coerceIn(0f, 100f) / 100f
+        val pad = (bounds.width() * 0.04f).coerceAtLeast(4f)
+        val leftX = bounds.left + pad
+        val rightX = (bounds.right - pad).coerceAtLeast(leftX + 1f)
+        val startX = bounds.exactCenterX().coerceIn(leftX, rightX)
+        val targetX = (leftX + (rightX - leftX) * p).coerceIn(leftX, rightX)
+        val y = bounds.exactCenterY()
+        performSwipe(startX, y, targetX, y, durationMs.coerceIn(120L, 1200L), "拖动滑块至 ${percent.toInt()}%")
     }
 
     suspend fun performScroll(

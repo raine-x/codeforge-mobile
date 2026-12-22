@@ -18,6 +18,9 @@ import com.hxy.codeforge.core.NOTICE_COMPRESS_DONE
 import com.hxy.codeforge.core.NOTICE_COMPRESS_START
 import com.hxy.codeforge.core.PluginInstaller
 import com.hxy.codeforge.core.PluginSkills
+import com.hxy.codeforge.netinspect.NetCaptureService
+import com.hxy.codeforge.netinspect.NetTrafficStore
+import com.hxy.codeforge.netinspect.TrafficSkillDeployer
 import com.hxy.codeforge.phone.PhoneControlPrefs
 import com.hxy.codeforge.phone.PhoneRuntime
 import com.hxy.codeforge.phone.PhoneSkillDeployer
@@ -110,6 +113,8 @@ data class ChatUiState(
     val editAttachments: List<String> = emptyList(),
     /** 回填请求序号：Composer 以此为触发 key，同一内容两次也要触发。 */
     val editSeq: Long = 0,
+    /** 外部分享/批量透传入站文件待处理弹层状态（null = 无待处理分享）。 */
+    val incomingShare: IncomingShareState? = null,
     /** 内核 REST 配置摘要（Ready 后拉取，设置页展示；null=内核不可用）。 */
     val kernelConfig: KernelConfigSummary? = null,
     /** 子智能体策略（设置页）。 */
@@ -126,6 +131,11 @@ data class ChatUiState(
     val pendingPluginInstall: PendingPluginInstall? = null,
     /** 插件导入/安装/卸载进行中标记。 */
     val pluginBusy: Boolean = false,
+    /** 远端插件商店目录快照。 */
+    val storeCatalog: com.hxy.codeforge.model.PluginStoreCatalog? = null,
+    val storeLoading: Boolean = false,
+    val storeError: String? = null,
+    val storeDownloadingId: String? = null,
     /** 技能（名称 → 描述），只读展示。 */
     val skills: List<Pair<String, String>> = emptyList(),
     /** 技能完整信息（显示名/触发词/启用态）；[skills] 保留给 Composer 的 @ 补全。 */
@@ -197,6 +207,30 @@ internal fun isAttachmentLimitError(detail: String): Boolean =
     listOf("413", "too large", "20mib", "20mb", "不能超过", "过大").any {
         detail.contains(it, ignoreCase = true)
     }
+
+internal fun isTrafficMention(text: String): Boolean =
+    text.contains("@traffic", ignoreCase = true) ||
+        text.contains("@流量分析") ||
+        text.contains("@流量只读分析")
+
+internal fun needsTrafficMcp(text: String): Boolean =
+    isTrafficMention(text) ||
+        text.contains("流量分析") ||
+        text.contains("抓包") ||
+        text.contains("抓取流量") ||
+        text.contains("监测流量")
+
+internal fun requestsContinuousTrafficWatch(text: String): Boolean =
+    needsTrafficMcp(text) && (
+        text.contains("@traffic:watch", ignoreCase = true) ||
+            text.contains("持续监测") ||
+            text.contains("持续抓") ||
+            text.contains("实时监测") ||
+            text.contains("一直监测") ||
+            text.contains("监控") ||
+            text.contains("监测") ||
+            text.contains("后台")
+        )
 
 internal fun attachmentLimitBanner(detail: String): Banner = Banner(
     text = trf("上传受限（{0}），请前往「设置 → 文件传输」直接将文件上传至工作区", detail.trim().take(80)),
@@ -337,6 +371,11 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     // （全部访问都在 viewModelScope 的主线程协程里，无需并发保护）。
     private val approvalSessions = mutableMapOf<String, String>()
 
+    // 流量持续监测已分析游标：仅在新增流量 ID 超过此值且当前会话空闲时自动触发增量分析
+    private var lastAutoAnalyzedFlowId = 0L
+    // 用户在 VPN 尚未启动时发送了「@流量分析 持续监测」：待 AI 自动申请打开 VPN 就绪后自动激活持续监测
+    private var pendingContinuousTrafficWatch = false
+
     init {
         PhoneRuntime.onStopAgentTurn = { stop() }
         refreshInstalledPlugins()
@@ -377,6 +416,14 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                             if (lastSeq > 0L) transport?.replay(sid, lastSeq)
                         } else {
                             requestLoadSession(sid)
+                        }
+                    }
+                    // 从目标应用切回 CodeForge 时，若后台持续监测期间已捕获到增量新流，立刻补发一次增量分析
+                    val tNow = NetTrafficStore.state.value
+                    if (tNow.running && tNow.continuousAiWatch && tNow.latestFlowId > lastAutoAnalyzedFlowId) {
+                        viewModelScope.launch {
+                            delay(1_200L)
+                            maybeTriggerContinuousTrafficReport()
                         }
                     }
                 }
@@ -424,6 +471,75 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 CoreService.restart(getApplication())
             }
         }
+        // 当 AI 通过 start_capture/wait_flows 自动拉起 VPN 后，若存在待激活的持续监测请求则自动开启
+        viewModelScope.launch {
+            NetTrafficStore.state
+                .map { it.running to it.continuousAiWatch }
+                .distinctUntilChanged()
+                .collect { (running, watchOn) ->
+                    if (running && pendingContinuousTrafficWatch) {
+                        pendingContinuousTrafficWatch = false
+                        val stNow = NetTrafficStore.state.value
+                        lastAutoAnalyzedFlowId = stNow.latestFlowId
+                        if (!stNow.continuousAiWatch) {
+                            NetTrafficStore.setContinuousWatch(true)
+                        }
+                    } else if (running && watchOn && lastAutoAnalyzedFlowId == 0L) {
+                        // AI 在工具侧首次打开 continuous_watch 时对齐初始游标，仅对之后新捕获的后台流量增量汇报
+                        lastAutoAnalyzedFlowId = NetTrafficStore.state.value.latestFlowId
+                    }
+                }
+        }
+        // 事件驱动 + 周期兜底后台持续监测：监听真实 flowEvents 并在 8 秒批次防抖后触发增量分析，
+        // 相比纯轮询更能抵御切后台后的定时器节流，确保在目标应用操作时持续产出增量报告。
+        viewModelScope.launch {
+            var pendingBatchJob: Job? = null
+            NetTrafficStore.flowEvents.collect {
+                val tState = NetTrafficStore.state.value
+                if (!tState.running || !tState.continuousAiWatch) return@collect
+                if (pendingBatchJob?.isActive == true) return@collect
+                pendingBatchJob = viewModelScope.launch {
+                    delay(8_000L)
+                    maybeTriggerContinuousTrafficReport()
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(15_000L)
+                maybeTriggerContinuousTrafficReport()
+            }
+        }
+    }
+
+    private fun maybeTriggerContinuousTrafficReport() {
+        val tState = NetTrafficStore.state.value
+        if (!tState.running || !tState.continuousAiWatch) return
+        val ui = _state.value
+        if (!ui.connected || ui.running || transport == null) return
+        val prevId = lastAutoAnalyzedFlowId
+        val newFlows = NetTrafficStore.listFlows(
+            appQuery = tState.watchAppFilter,
+            hostQuery = tState.watchHostFilter,
+            sinceFlowId = prevId,
+            limit = 40,
+        )
+        if (newFlows.isEmpty()) return
+        val nextCursor = maxOf(tState.latestFlowId, newFlows.maxOf { it.id })
+        lastAutoAnalyzedFlowId = nextCursor
+        val filterParts = buildList {
+            if (tState.watchAppFilter.isNotBlank()) add("app_query=\"${tState.watchAppFilter}\"")
+            if (tState.watchHostFilter.isNotBlank()) add("host_query=\"${tState.watchHostFilter}\"")
+        }
+        val filterHint = if (filterParts.isEmpty()) "" else "，${filterParts.joinToString("，")}"
+        send(
+            trf(
+                "@traffic 持续监测增量报告：请调用 traffic.net_traffic_inspect(action=\"list_flows\", since_flow_id={0}{1}) 分析刚新增的 {2} 条流量及异常变化",
+                prevId,
+                filterHint,
+                newFlows.size,
+            ),
+        )
     }
 
     private suspend fun onKernelState(kernel: KernelState) {
@@ -545,6 +661,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             BuiltinSkills.install(getApplication(), workspace)
             PluginSkills.sync(getApplication(), workspace)
             PhoneSkillDeployer.sync(workspace, PhoneControlPrefs.config.value.masterEnabled)
+            TrafficSkillDeployer.sync(workspace, true)
         }
         refreshInstalledPlugins(workspace)
     }
@@ -1183,6 +1300,27 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         } else {
             PhoneTaskController.prepareForTurn(trimmed)
         }
+        if (needsTrafficMcp(trimmed) && _state.value.permissionMode == PermissionMode.ReadOnly) {
+            toast(tr("当前为只读权限模式，如需调用流量分析工具请切换为「询问」或「自主」模式"), isError = false)
+        }
+        if (isTrafficMention(trimmed)) {
+            val tState = NetTrafficStore.state.value
+            if (trimmed.contains("停止持续监测") || trimmed.contains("关闭持续监测")) {
+                pendingContinuousTrafficWatch = false
+                NetTrafficStore.setContinuousWatch(false)
+                toast(tr("已关闭 AI 流量持续监测"))
+            } else if (requestsContinuousTrafficWatch(trimmed)) {
+                if (tState.running) {
+                    if (!tState.continuousAiWatch) {
+                        lastAutoAnalyzedFlowId = tState.latestFlowId
+                        NetTrafficStore.setContinuousWatch(true)
+                        toast(tr("已开启流量持续监测：后续新增流量将自动增量推送给 AI"))
+                    }
+                } else {
+                    pendingContinuousTrafficWatch = true
+                }
+            }
+        }
         // @plan 之后本轮结束要弹计划书面板；普通回合不弹
         if (planMention.containsMatchIn(trimmed)) planPending = true
         // 编辑重发（带 back 锚点）：走内核原语义（截断后续历史 + 回退文件改动 + 重跑），
@@ -1296,15 +1434,29 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
             return
         }
-        if (PhoneControlPrefs.config.value.masterEnabled) {
+        val trafficPluginLoaded = _state.value.mcpPlugins.any {
+            it.id.equals("traffic", ignoreCase = true) && it.running
+        }
+        val needSyncLoopback = when {
+            needsTrafficMcp(req.bubbleText) && (!trafficPluginLoaded || !com.hxy.codeforge.phone.PhoneToolDispatcher.isServerRunning()) -> true
+            PhoneControlPrefs.config.value.masterEnabled && (
+                PhoneRuntime.mcpStatus.value !is com.hxy.codeforge.phone.PhoneMcpStatus.Running ||
+                    req.bubbleText.contains("@phone", ignoreCase = true) ||
+                    !trafficPluginLoaded
+                ) -> true
+            else -> false
+        }
+        if (PhoneControlPrefs.config.value.masterEnabled || needsTrafficMcp(req.bubbleText)) {
             withContext(Dispatchers.IO) {
-                PhoneSkillDeployer.sync(workspaceDir.absolutePath, true)
+                if (PhoneControlPrefs.config.value.masterEnabled) {
+                    PhoneSkillDeployer.sync(workspaceDir.absolutePath, true)
+                }
+                TrafficSkillDeployer.sync(workspaceDir.absolutePath, true)
             }
-            if (PhoneRuntime.mcpStatus.value !is com.hxy.codeforge.phone.PhoneMcpStatus.Running ||
-                req.bubbleText.contains("@phone", ignoreCase = true)
-            ) {
-                syncPhoneControlPluginNow()
-            }
+        }
+        if (needSyncLoopback) {
+            // 确保内置 `traffic` 通道（traffic.net_traffic_inspect）与已启用的 `phone` 通道在首帧送模前已完成热加载。
+            syncPhoneControlPluginNow(forceForTraffic = true)
         }
         if (req.attachments.isNotEmpty() && _state.value.currentSessionId == sid) {
             _state.update { it.copy(pendingStage = tr("正在上传附件…")) }
@@ -1639,6 +1791,48 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     fun isAccessibilityServiceBound(): Boolean =
         com.hxy.codeforge.phone.PhoneObservationService.active != null
 
+    /** 切换 AI 流量持续监测（每 12 秒增量自动分析新流）。 */
+    fun toggleContinuousTrafficWatch() {
+        val st = NetTrafficStore.state.value
+        if (!st.running) {
+            toast(tr("请先在「设置 → 能力与扩展 → 流量只读分析」开启 VPN 捕获"))
+            return
+        }
+        val next = !st.continuousAiWatch
+        if (next) {
+            lastAutoAnalyzedFlowId = st.latestFlowId
+        }
+        NetTrafficStore.setContinuousWatch(next)
+        toast(
+            if (next) tr("已开启 AI 流量持续监测（每 12 秒自动增量分析）")
+            else tr("已暂停 AI 流量持续监测"),
+        )
+    }
+
+    /** 在主界面点击「分析」时立刻触发一次增量实时分析。 */
+    fun triggerImmediateTrafficInspect() {
+        val st = NetTrafficStore.state.value
+        val prevId = lastAutoAnalyzedFlowId
+        val prompt = if (prevId > 0L && st.latestFlowId > prevId) {
+            lastAutoAnalyzedFlowId = st.latestFlowId
+            trf(
+                "@traffic 请调用 traffic.net_traffic_inspect(action=\"list_flows\", since_flow_id={0}) 实时分析最新捕获流量与异常",
+                prevId,
+            )
+        } else {
+            lastAutoAnalyzedFlowId = st.latestFlowId
+            tr("@traffic 分析当前捕获的流量态势与异常")
+        }
+        send(prompt)
+    }
+
+    /** 停止本地只读流量分析 VPN 与持续监测。 */
+    fun stopTrafficMonitor() {
+        NetTrafficStore.setContinuousWatch(false)
+        NetCaptureService.stop(getApplication())
+        toast(tr("已停止流量只读分析"))
+    }
+
     /** 主动停掉全部后台任务、内置 MCP、传输连接、通知绑定与内核子进程后回调销毁进程。 */
     fun shutdownAndExit(
         disableAccessibility: Boolean = false,
@@ -1649,6 +1843,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 runCatching { transport?.cancel() }
                 LiveTransport.current = null
                 runCatching { transport?.shutdown() }
+                runCatching { NetCaptureService.stop(getApplication()) }
                 runCatching {
                     val phStatus = com.hxy.codeforge.phone.PhoneTaskController.state.value.status
                     if (phStatus == com.hxy.codeforge.phone.PhoneTaskStatus.RUNNING ||

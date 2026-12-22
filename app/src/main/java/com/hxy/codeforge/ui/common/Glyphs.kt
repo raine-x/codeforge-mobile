@@ -258,6 +258,8 @@ enum class Glyph {
     MenuDots,
     /** 折叠侧栏：三条横杠。 */
     Sidebar,
+    /** 置顶图钉。 */
+    Pin,
 }
 
 /** 按统一极简线性风格绘制一枚图标（圆头描边，线宽随尺寸微调）。 */
@@ -711,6 +713,26 @@ fun GlyphIcon(
             Glyph.Search -> {
                 drawCircle(color, radius = 5.6f * s, center = Offset(10.6f * s, 10.6f * s), style = stroke)
                 drawLine(color, Offset(15f * s, 15f * s), Offset(20f * s, 20f * s), stroke.width, StrokeCap.Round)
+            }
+
+            Glyph.Pin -> {
+                val body = Path().apply {
+                    moveTo(9f * s, 4f * s)
+                    lineTo(15f * s, 4f * s)
+                    lineTo(15f * s, 9.5f * s)
+                    lineTo(18f * s, 13.5f * s)
+                    lineTo(6f * s, 13.5f * s)
+                    lineTo(9f * s, 9.5f * s)
+                    close()
+                }
+                drawPath(body, color, style = stroke)
+                drawLine(
+                    color,
+                    Offset(12f * s, 13.5f * s),
+                    Offset(12f * s, 20f * s),
+                    stroke.width,
+                    StrokeCap.Round,
+                )
             }
         }
     }

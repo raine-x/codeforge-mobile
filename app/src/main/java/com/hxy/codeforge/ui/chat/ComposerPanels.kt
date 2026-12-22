@@ -142,6 +142,7 @@ internal fun AttachPanel(
     selected: List<String>,
     onToggle: (String) -> Unit,
     onPickImage: () -> Unit,
+    onEditPhoto: () -> Unit,
     onPickFile: () -> Unit,
     onTakePhoto: () -> Unit,
     onOpenSkills: () -> Unit,
@@ -216,10 +217,11 @@ internal fun AttachPanel(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AttachCell(tr("拍照"), Glyph.Camera, Modifier.weight(1f), onClick = onTakePhoto)
             AttachCell(tr("相册"), Glyph.Photo, Modifier.weight(1f), onClick = onPickImage)
+            AttachCell(tr("精修"), Glyph.Edit, Modifier.weight(1f), onClick = onEditPhoto)
             AttachCell(tr("文件"), Glyph.FileDoc, Modifier.weight(1f), onClick = onPickFile)
         }
     }

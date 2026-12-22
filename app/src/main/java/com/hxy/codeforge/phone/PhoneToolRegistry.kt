@@ -52,14 +52,17 @@ object PhoneToolRegistry {
     val tools: List<ToolDef> = listOf(
         ToolDef(
             name = "screen_observe",
-            description = "读取当前前台应用包名/名称、窗口分辨率与可见控件树（返回 ref、中心坐标 [cx,cy]、文本、描述、resource_id 及可点击/可编辑/可滚动/选中状态）。" +
-                "操作屏幕前应优先调用此工具；当控件树信息不足或界面为图片/画布时可传 include_screenshot=true 并结合 analyze=true。",
+            description = "读取当前前台应用及顶层弹窗的多窗口裁剪控件树（已剔除屏幕外与空壳容器、合并可点击卡片子文本，默认返回紧凑行式文本以大幅节省 Token，同时给出干扰弹窗提示）。" +
+                "操作屏幕前应优先调用此工具；当控件树信息不足或界面为图片/画布时可传 include_screenshot=true 并结合 analyze=true（分析图会自动叠加 n1..nN Set-of-Marks 标号）。",
             requiredCapability = PhoneCapability.SCREEN_OBSERVE,
             schema = schema(
                 props = mapOf(
                     "max_nodes" to prop("integer", "最大返回控件数量，默认 120，范围 20~240"),
+                    "format" to prop("string", "控件列表输出格式：compact（紧凑行式，默认，省 60%+ Token）或 json（完整对象数组）", listOf("compact", "json")),
+                    "only_interactive" to prop("boolean", "是否仅保留可点击/可编辑/可滚动/可勾选的交互控件，默认 false"),
+                    "keyword" to prop("string", "可选关键词过滤：只返回文本、描述或 resource_id 包含该词的节点"),
                     "include_screenshot" to prop("boolean", "是否同时截取当前屏幕并保存 80% 精度 JPEG 截图"),
-                    "analyze" to prop("boolean", "include_screenshot=true 时是否顺便调用视觉分析"),
+                    "analyze" to prop("boolean", "include_screenshot=true 时是否顺便调用视觉分析（自动叠加 Set-of-Marks 标号与坐标网格）"),
                     "question" to prop("string", "传给视觉分析的任务问题"),
                 ),
             ),
@@ -99,13 +102,21 @@ object PhoneToolRegistry {
         ),
         ToolDef(
             name = "ui_gesture",
-            description = "在屏幕上执行滑动（swipe）、拖拽（drag）或列表滚动（scroll）。支持方向快捷滑动或精确起止坐标。",
+            description = "在屏幕上执行滑动（swipe）、拖拽（drag）、列表滚动（scroll）、本地循环滚动查找（scroll_to，1 次调用自动翻页直到出现目标文字/控件或触底）、双指缩放（pinch）或滑块按比例拖动（seek）。",
             requiredCapability = PhoneCapability.UI_ACTION,
             schema = schema(
                 props = mapOf(
-                    "action" to prop("string", "手势类型，默认 swipe", listOf("swipe", "drag", "scroll")),
+                    "action" to prop("string", "手势类型，默认 swipe", listOf("swipe", "drag", "scroll", "scroll_to", "pinch", "seek")),
                     "direction" to prop("string", "滚动或滑动方向", listOf("up", "down", "left", "right")),
-                    "ref" to prop("string", "目标控件引用（scroll 时可指定可滚动容器，drag 时可作起点）"),
+                    "ref" to prop("string", "目标控件引用（scroll 可指定容器，seek 指定滑块，drag 可作起点）"),
+                    "target_text" to prop("string", "scroll_to 查找的目标可见文本（包含匹配）；seek 时也可按文本定位滑块"),
+                    "content_desc" to prop("string", "scroll_to / seek 匹配的 contentDescription"),
+                    "resource_id" to prop("string", "scroll_to / seek 匹配的 resourceId"),
+                    "max_swipes" to prop("integer", "scroll_to 最大翻页次数，默认 8，范围 1~15"),
+                    "scale" to prop("number", "pinch 缩放比例：>1.0 双指放大，<1.0 双指缩小，默认 1.5"),
+                    "percent" to prop("number", "seek 目标百分比（0~100）"),
+                    "x" to prop("number", "pinch 中心点 X 坐标（可选，默认屏幕中心）"),
+                    "y" to prop("number", "pinch 中心点 Y 坐标（可选，默认屏幕中心）"),
                     "start_x" to prop("number", "起点 X 坐标"),
                     "start_y" to prop("number", "起点 Y 坐标"),
                     "end_x" to prop("number", "终点 X 坐标"),
@@ -200,14 +211,16 @@ object PhoneToolRegistry {
         ),
         ToolDef(
             name = "app_manage",
-            description = "管理手机应用：列出已安装应用、按名称或包名查找、打开应用、切换应用或通过最近任务关闭应用（自动跳过黑名单应用）。",
+            description = "管理手机应用：列出已安装应用、按名称或包名查找、打开应用、切换应用、通过 Deep Link / URL Scheme 一步直达应用内页（open_uri）、提取已安装/系统应用 APK 安装包到当前工作区 imports/ 或通过最近任务关闭应用（自动跳过黑名单应用）。打开应用、直达链接与提取安装包可自动调用，无需无障碍服务。",
             requiredCapability = PhoneCapability.APP_MANAGE,
             schema = schema(
                 props = mapOf(
-                    "action" to prop("string", "操作类型", listOf("list", "find", "launch", "switch", "close")),
+                    "action" to prop("string", "操作类型", listOf("list", "find", "launch", "switch", "open_uri", "extract_apk", "close")),
                     "app_name" to prop("string", "应用显示名称或关键字"),
                     "package_name" to prop("string", "精确应用包名"),
+                    "uri" to prop("string", "open_uri 时要直达的 Deep Link 或网页 URL（如 amapuri://...、bilibili://...、https://...）"),
                     "include_system" to prop("boolean", "list/find 时是否包含无桌面图标的系统组件，默认 false"),
+                    "include_splits" to prop("boolean", "extract_apk 时是否同时提取所有 split APK（多包分包），默认 false"),
                     "limit" to prop("integer", "最多返回条数，默认 60"),
                 ),
                 required = listOf("action"),
@@ -215,17 +228,17 @@ object PhoneToolRegistry {
         ),
         ToolDef(
             name = "system_setting",
-            description = "查询或调整系统设置：音量（volume）、亮度（brightness）、自动旋转（rotation）、勿扰（dnd）、Wi-Fi（wifi）、蓝牙（bluetooth）、热点（hotspot）、定位（location）。执行后会回读并返回真实状态。",
+            description = "查询或调整系统设置：音量（volume）、亮度（brightness）、自动旋转（rotation）、勿扰（dnd）、休眠时长（screen_timeout）、Wi-Fi（wifi）、蓝牙（bluetooth）、热点（hotspot）、定位（location）、NFC（nfc）、飞行模式（airplane）、省电模式（battery_saver）。每次 set 更改前必须经用户逐次确认后才执行，执行后会回读并返回真实状态。",
             requiredCapability = PhoneCapability.SYSTEM_SETTINGS,
             schema = schema(
                 props = mapOf(
                     "setting" to prop(
                         "string",
                         "设置项名称",
-                        listOf("volume", "brightness", "rotation", "dnd", "wifi", "bluetooth", "hotspot", "location"),
+                        listOf("volume", "brightness", "rotation", "dnd", "screen_timeout", "wifi", "bluetooth", "hotspot", "location", "nfc", "airplane", "battery_saver"),
                     ),
-                    "action" to prop("string", "动作：get（查询）、set（设置）、open_panel（打开系统面板），默认 get", listOf("get", "set", "open_panel")),
-                    "value" to prop("string", "set 时传目标值：音量 0~100、亮度 0~100 或 auto、开关类传 on/off"),
+                    "action" to prop("string", "动作：get（查询）、set（设置，每次需用户同意）、open_panel（打开系统面板），默认 get", listOf("get", "set", "open_panel")),
+                    "value" to prop("string", "set 时传目标值：音量 0~100、亮度 0~100 或 auto、休眠时长传秒数（如 30/60/120/300）、开关类传 on/off"),
                     "stream" to prop("string", "音量流类型（仅 volume 适用）", listOf("music", "ring", "alarm", "notification", "call")),
                 ),
                 required = listOf("setting"),
@@ -406,11 +419,56 @@ object PhoneToolRegistry {
                 required = listOf("action"),
             ),
         ),
+        ToolDef(
+            name = "net_traffic_inspect",
+            description = "内置只读网络流量全自动后台捕获与持续监测工具（无需用户去设置页手动打开；自带前台保活通知与 WakeLock 支持切后台持续抓包；自动排除 CodeForge 本身与黑名单，不篡改报文、不绕过 TLS，敏感头已自动脱敏）：一键自动申请系统 VPN 权限并按指定应用或全局启动后台捕获（start_capture，默认开启持续监测）、停止捕获（stop_capture）、申请系统后台保活忽略电池优化防止切后台被冻结（request_keepalive）、设置或追加监测目标应用并在未启动时自动打开 VPN（set_target_apps）、实时阻塞等待新流量到达并支持自动启动 VPN（wait_flows，最长 75 秒）、查询状态与游标（status）、筛选流列表（list_flows）、域名聚合统计（domain_stats）、查看单条脱敏详情（flow_detail）或导出报告（export_report）。",
+            requiredCapability = null,
+            schema = schema(
+                props = mapOf(
+                    "action" to prop(
+                        "string",
+                        "只读流量后台捕获与分析动作",
+                        listOf("start_capture", "stop_capture", "request_keepalive", "status", "list_flows", "wait_flows", "domain_stats", "flow_detail", "set_target_apps", "export_report"),
+                    ),
+                    "app_name" to prop("string", "start_capture/set_target_apps/wait_flows 时的目标应用名称（支持逗号分隔多个，如 'QQ音乐,微信'；传 all 或留空表示监测全部其他应用）"),
+                    "package_name" to prop("string", "start_capture/set_target_apps/wait_flows 时的目标应用包名（支持逗号分隔多个）"),
+                    "append" to prop("boolean", "start_capture/set_target_apps 时是否追加到现有目标应用列表（true=追加，false=替换，默认 false）"),
+                    "continuous_watch" to prop("boolean", "start_capture 时默认 true（开启后台持续监测与增量自动分析）；传 false 可关闭"),
+                    "auto_start" to prop("boolean", "wait_flows 时若 VPN 尚未运行，是否自动弹窗申请系统 VPN 权限并按目标应用启动后台捕获，默认 true"),
+                    "app_query" to prop("string", "list_flows/wait_flows/domain_stats 时按来源应用名称或包名关键字过滤（如 QQ音乐、微信、抖音）"),
+                    "host_query" to prop("string", "list_flows/wait_flows 时按域名、IP 或关键字过滤"),
+                    "path_query" to prop("string", "list_flows/wait_flows 时按 HTTP 路径或 URL 关键字过滤"),
+                    "protocol" to prop("string", "list_flows/wait_flows 时按协议过滤（DNS/TLS/HTTP/TCP/UDP）"),
+                    "only_anomalies" to prop("boolean", "list_flows/wait_flows 时是否仅返回本地规则检出的异常流，默认 false"),
+                    "since_flow_id" to prop("integer", "list_flows/wait_flows 增量游标：仅匹配 ID 大于此值的新捕获流量"),
+                    "timeout_ms" to prop("integer", "wait_flows 最长实时等待毫秒数（1000~75000，默认 25000，方便用户切到后台目标应用操作）"),
+                    "min_count" to prop("integer", "wait_flows 期望至少捕获几条匹配流即返回（1~20，默认 1）"),
+                    "flow_id" to prop("integer", "flow_detail 时指定的流 ID"),
+                    "limit" to prop("integer", "最多返回条数，默认 40"),
+                ),
+                required = listOf("action"),
+            ),
+        ),
     )
 
     fun toMcpToolsListJson(): JSONArray {
         val arr = JSONArray()
         tools.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", t.name)
+                    put("description", t.description)
+                    put("inputSchema", t.schema)
+                },
+            )
+        }
+        return arr
+    }
+
+    /** 独立内置流量分析通道 `/mcp-traffic/<token>` 专用工具清单：仅暴露 `net_traffic_inspect`，与 `phone.*` 门控完全解耦。 */
+    fun toTrafficMcpToolsListJson(): JSONArray {
+        val arr = JSONArray()
+        find("net_traffic_inspect")?.let { t ->
             arr.put(
                 JSONObject().apply {
                     put("name", t.name)

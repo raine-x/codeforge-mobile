@@ -308,4 +308,12 @@ internal fun buildChatTranslations(map: MutableMap<String, TrEntry>) {
     put("打开应用 {0}", "Opened {0}", "{0} を開く", "{0} 앱 열기")
     put("后台会话「{0}」出错：{1}", "Background session \"{0}\" failed: {1}", "バックグラウンドセッション「{0}」でエラー：{1}", "백그라운드 세션 '{0}' 오류: {1}")
     put("正在处理中…", "Processing…", "処理中…", "처리 중…")
+    put("已置顶", "Pinned", "ピン留め済み", "고정됨")
+    put("置顶会话", "Pin Chat", "チャットをピン留め", "대화 고정")
+    put("置顶项目", "Pin Project", "プロジェクトをピン留め", "프로젝트 고정")
+    put("取消置顶", "Unpin", "ピン留め解除", "고정 해제")
+    put("已置顶会话", "Chat pinned", "チャットをピン留めしました", "대화가 고정되었습니다")
+    put("已取消置顶会话", "Chat unpinned", "チャットのピン留めを解除しました", "대화 고정이 해제되었습니다")
+    put("已置顶项目", "Project pinned", "プロジェクトをピン留めしました", "프로젝트가 고정되었습니다")
+    put("已取消置顶项目", "Project unpinned", "プロジェクトのピン留めを解除しました", "프로젝트 고정이 해제되었습니다")
 }

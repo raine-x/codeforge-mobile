@@ -13,7 +13,7 @@ import java.io.File
 object PhoneSkillDeployer {
 
     const val SKILL_SLUG = "phone"
-    const val SKILL_VERSION = "7"
+    const val SKILL_VERSION = "9"
     private const val MARKER_FILE = "phone-skill.version"
 
     /** 严格扁平单行 frontmatter（见 P-052 与 PluginInstaller.validateSkillMarkdown）。 */
@@ -36,15 +36,16 @@ enabled: true
 
 1. **拆解目标与工具协同优先级（系统直达 > 应用技能 + 批量动作 > 单步观察 > 视觉兜底）**：
    - 先判断哪些步骤走信息检索/文件处理，哪些步骤走 `phone.*` 手机能力；能并发的只读查询（如搜索网页、读取本地文件、查询设备状态）在同一轮并发发起。
-   - **优先调用系统直达工具**：调音量/亮度/网络用 `phone.system_setting`，查/建日程、闹钟、倒计时用 `phone.calendar_reminder`，启动/切换应用用 `phone.app_manage(action="launch")`，拨号/短信/系统分享用 `phone.communication`——能一步直达的绝不退回桌面翻找图标。
+   - **优先调用系统直达工具**：调音量/亮度/休眠/网络开关用 `phone.system_setting`（每次 `set` 修改都会向用户弹窗请求同意），查/建日程、闹钟、倒计时用 `phone.calendar_reminder`，启动/切换应用、Deep Link 直达内页或提取系统/第三方应用安装包用 `phone.app_manage(action="launch" | "open_uri" | "extract_apk")`（无需无障碍权限即可自动调用），拨号/短信/系统分享用 `phone.communication`——能一步直达的绝不退回桌面翻找图标。
    - 例如「查一下明天的天气，如果下雨就提醒我带伞」：先调用已有搜索工具获取天气，再调用 `phone.calendar_reminder` 创建提醒或闹钟并核对返回结果。
    - 仅在用户明确需要操作或浏览某个手机端网页时，才打开浏览器或页面进行交互。
 
 2. **屏幕操作循环（先观察 → 再操作 → 后核验）**：
-   - 每次准备操作屏幕前，先调用 `phone.screen_observe` 获取当前前台应用、窗口信息和可见控件树（含每个控件的 `ref`、中心坐标与状态）。
-   - 如果控件树信息不足（如游戏、画布、图片按钮或 WebView 内元素），调用 `phone.screenshot`（默认保存 80% 缩放精度与 80 质量 JPEG，可传 `analyze: true`）或 `phone.screen_analyze` 识别画面；点击坐标仍必须按返回的原始物理屏宽 `screen_width × screen_height`（即 `screen_observe` 与参考网格坐标系）。
-   - 使用 `phone.ui_click`、`phone.ui_gesture`、`phone.ui_input`、`phone.ui_global_action` 或系统接口 `phone.app_manage` / `phone.system_setting` 执行动作。
-   - 动作执行后，必须调用 `phone.screen_wait_change` 或再次 `phone.screen_observe` 核对界面变化和实际结果，确认成功后再进入下一步或向用户总结。
+   - 每次准备操作屏幕前，先调用 `phone.screen_observe` 获取多窗口裁剪后的紧凑控件树（默认 `format="compact"` 省 Token，支持 `only_interactive=true` 与 `keyword` 过滤；如返回 `popup_hint` 提示干扰弹窗，先按其 `ref` 关闭）。
+   - 如果控件树信息不足（如游戏、画布、图片按钮或 WebView 内元素），调用 `phone.screenshot`（默认 80% 缩放 JPEG，传 `analyze: true` 时会自动叠加 **Set-of-Marks 橙色 `n1..nN` 标号框与坐标网格**）或 `phone.screen_analyze` 识别画面；优先使用标号 `ref`，点击坐标按返回的原始物理屏宽 `screen_width × screen_height`。
+   - 长列表找元素**优先一步调用 `phone.ui_gesture(action="scroll_to", target_text="...")`**（本地循环自动翻页并停在目标处），不要反复一屏一屏手滑；地图/图片缩放用 `action="pinch"`，进度条/滑块用 `action="seek", percent=...`。
+   - 若工具回包出现 `stagnant_warning`（连续操作界面签名未变），严禁原地重复点击，立即改用 `prefer_gesture=true`、偏移坐标、视觉截图或返回上一页。
+   - 动作执行后，调用 `phone.screen_wait_change`、传 `observe_after=true` 或再次 `phone.screen_observe` 核对界面变化和实际结果。
 
 3. **文本输入策略（重要：无自带输入法键盘）**：
    - 本插件运行环境不自带软键盘，**不要尝试去逐字点击屏幕软键盘按键**。
