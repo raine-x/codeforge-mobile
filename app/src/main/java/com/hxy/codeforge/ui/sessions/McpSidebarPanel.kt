@@ -39,9 +39,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hxy.codeforge.core.EnvKit
 import com.hxy.codeforge.core.KernelApi
+import com.hxy.codeforge.core.PluginStoreClient
 import com.hxy.codeforge.model.BuiltinPluginInfo
 import com.hxy.codeforge.model.InstalledPlugin
+import com.hxy.codeforge.model.StoreInstallState
+import com.hxy.codeforge.model.StorePluginItem
 import com.hxy.codeforge.ui.ChatViewModel
 import com.hxy.codeforge.ui.addMcpPlugin
 import com.hxy.codeforge.ui.cancelPendingPluginInstall
@@ -50,14 +54,18 @@ import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.confirmPluginInstall
 import com.hxy.codeforge.ui.deleteMcpPlugin
+import com.hxy.codeforge.ui.downloadStorePlugin
 import com.hxy.codeforge.ui.installPlugin
 import com.hxy.codeforge.ui.refreshInstalledPlugins
+import com.hxy.codeforge.ui.refreshPluginStore
 import com.hxy.codeforge.ui.savePluginSecrets
 import com.hxy.codeforge.ui.setMcpPlugin
 import com.hxy.codeforge.ui.setPluginEnabled
+import com.hxy.codeforge.ui.settings.AppSettings
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.SerifDisplay
 import com.hxy.codeforge.ui.uninstallPlugin
+import com.hxy.codeforge.ui.updatePluginStoreUrl
 import com.hxy.codeforge.ui.common.tr
 import com.hxy.codeforge.ui.common.trf
 
@@ -80,11 +88,17 @@ fun McpSidebarPanel(
     val installedIds = remember(installedPlugins) { installedPlugins.map { it.id }.toSet() }
     val mcpById = remember(state.mcpPlugins) { state.mcpPlugins.associateBy { it.id } }
     val manualPlugins = remember(state.mcpPlugins, installedIds) {
-        state.mcpPlugins.filter { it.id !in installedIds }
+        // `traffic` 为内置能力本地环回通道（非外部插件），不在插件侧栏作为可删手动 MCP 展示
+        state.mcpPlugins.filter { it.id !in installedIds && !it.id.equals("traffic", ignoreCase = true) }
     }
     val builtinPlugins = state.builtinPluginInfos
     val registeredTools = state.kernelConfig?.tools.orEmpty()
 
+    var activeTab by rememberSaveable { mutableStateOf(0) } // 0 = 已安装, 1 = 插件商店
+    var storeQuery by rememberSaveable { mutableStateOf("") }
+    var storeCategory by rememberSaveable { mutableStateOf("") }
+    var editingStoreUrl by rememberSaveable { mutableStateOf(false) }
+    var storeUrlInput by rememberSaveable { mutableStateOf(AppSettings.pluginStoreUrl.value) }
     var addingManual by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteManual by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedInstalledId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -166,6 +180,235 @@ fun McpSidebarPanel(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+        // 顶部双 Tab：已安装 / 插件商店
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(0 to tr("已安装"), 1 to tr("插件商店")).forEach { (idx, label) ->
+                val selected = activeTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) Clay else MaterialTheme.colorScheme.surfaceVariant)
+                        .noRippleClickable {
+                            activeTab = idx
+                            if (idx == 1) vm.refreshPluginStore()
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        if (activeTab == 1) {
+            val installedById = remember(installedPlugins) { installedPlugins.associateBy { it.id } }
+            val catalog = state.storeCatalog
+            val allStoreItems = catalog?.items.orEmpty()
+            val categories = remember(allStoreItems) {
+                allStoreItems.map { it.category }.filter { it.isNotBlank() }.distinct()
+            }
+            val filteredStoreItems = remember(allStoreItems, storeQuery, storeCategory) {
+                val q = storeQuery.trim()
+                allStoreItems.filter { item ->
+                    val passCat = storeCategory.isBlank() || item.category.equals(storeCategory, ignoreCase = true)
+                    val passQ = q.isEmpty() ||
+                        item.name.contains(q, ignoreCase = true) ||
+                        item.description.contains(q, ignoreCase = true) ||
+                        item.id.contains(q, ignoreCase = true) ||
+                        item.tags.any { it.contains(q, ignoreCase = true) }
+                    passCat && passQ
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "__store_bar__") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = catalog?.storeName ?: tr("远端插件商店"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = tr("下载前强制校验 SHA-256 与权限声明，可选能力按需安装。"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .noRippleClickable(enabled = !state.storeLoading) {
+                                        vm.refreshPluginStore(force = true)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = if (state.storeLoading) tr("刷新中…") else tr("刷新"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .noRippleClickable {
+                                        storeUrlInput = AppSettings.pluginStoreUrl.value
+                                        editingStoreUrl = !editingStoreUrl
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = tr("商店源"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+
+                        if (editingStoreUrl) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = storeUrlInput,
+                                    onValueChange = { storeUrlInput = it },
+                                    label = { Text(tr("自定义商店索引 URL（留空用官方 Gitee 源）")) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ActionPillButton(
+                                        text = tr("保存并刷新"),
+                                        primary = true,
+                                        onClick = {
+                                            vm.updatePluginStoreUrl(storeUrlInput)
+                                            editingStoreUrl = false
+                                        },
+                                    )
+                                    ActionPillButton(
+                                        text = tr("恢复默认"),
+                                        primary = false,
+                                        onClick = {
+                                            storeUrlInput = ""
+                                            vm.updatePluginStoreUrl("")
+                                            editingStoreUrl = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = storeQuery,
+                            onValueChange = { storeQuery = it },
+                            label = { Text(tr("搜索远端插件名称、标签或简介")) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        if (categories.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val allCats = listOf("" to tr("全部")) + categories.map { it to it }
+                                allCats.take(6).forEach { (catKey, catLabel) ->
+                                    val sel = storeCategory == catKey
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (sel) Clay else MaterialTheme.colorScheme.surfaceVariant)
+                                            .noRippleClickable { storeCategory = catKey }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = catLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.storeError != null) {
+                    item(key = "__store_error__") {
+                        Text(
+                            text = trf("商店加载失败：{0}", state.storeError),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(4.dp),
+                        )
+                    }
+                } else if (state.storeLoading && allStoreItems.isEmpty()) {
+                    item(key = "__store_loading__") {
+                        Text(
+                            text = tr("正在获取远端插件目录…"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(4.dp),
+                        )
+                    }
+                } else if (filteredStoreItems.isEmpty()) {
+                    item(key = "__store_empty__") {
+                        Text(
+                            text = tr("暂无匹配的远端插件"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(4.dp),
+                        )
+                    }
+                } else {
+                    items(filteredStoreItems, key = { "store-${it.id}" }) { item ->
+                        val installState = PluginStoreClient.installState(item, installedById)
+                        val isDownloading = state.storeDownloadingId == item.id
+                        StorePluginRow(
+                            item = item,
+                            installState = installState,
+                            downloading = isDownloading,
+                            busy = state.pluginBusy || state.storeDownloadingId != null,
+                            onAction = { vm.downloadStorePlugin(item) },
+                        )
+                    }
+                }
+            }
+        } else {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -337,6 +580,7 @@ fun McpSidebarPanel(
                 }
             }
         }
+        }
     }
 
     // 弹层 1：已安装插件详情页
@@ -383,6 +627,84 @@ fun McpSidebarPanel(
             },
             onCancel = { vm.cancelPendingPluginInstall() },
         )
+    }
+}
+
+@Composable
+private fun StorePluginRow(
+    item: StorePluginItem,
+    installState: StoreInstallState,
+    downloading: Boolean,
+    busy: Boolean,
+    onAction: () -> Unit,
+) {
+    val actionLabel = when {
+        downloading -> tr("下载中…")
+        installState == StoreInstallState.UPDATE_AVAILABLE -> trf("更新 v{0}", item.version)
+        installState == StoreInstallState.INSTALLED -> tr("已安装")
+        else -> tr("安装")
+    }
+    val highlight = !downloading && installState != StoreInstallState.INSTALLED
+    val sizeLabel = if (item.sizeBytes > 0L) " · ${EnvKit.formatFileSize(item.sizeBytes)}" else ""
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                PluginTypeBadge(type = item.type, hasSkills = item.type == "skill")
+            }
+            Text(
+                text = "v${item.version}${if (item.author.isNotBlank()) " · ${item.author}" else ""}$sizeLabel",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.description.isNotBlank()) {
+                Text(
+                    text = item.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (highlight) Clay else MaterialTheme.colorScheme.surfaceVariant)
+                .noRippleClickable(enabled = !busy, onClick = onAction)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (highlight) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 

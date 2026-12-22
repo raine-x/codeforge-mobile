@@ -11,6 +11,7 @@ import com.hxy.codeforge.core.NOTICE_COMPRESS_DONE
 import com.hxy.codeforge.core.NOTICE_COMPRESS_START
 import com.hxy.codeforge.core.PluginInstaller
 import com.hxy.codeforge.core.PluginSkills
+import com.hxy.codeforge.netinspect.TrafficSkillDeployer
 import com.hxy.codeforge.phone.PhoneControlPrefs
 import com.hxy.codeforge.phone.PhoneMcpStatus
 import com.hxy.codeforge.phone.PhoneRuntime
@@ -74,6 +75,10 @@ fun ChatViewModel.deleteMcpPlugin(name: String) {
         setPhoneControlMasterEnabled(false)
         return
     }
+    if (name.equals("traffic", ignoreCase = true)) {
+        toast(tr("流量只读分析为内置能力，无法删除"))
+        return
+    }
     val a = api ?: run { bannerNoKernel(); return }
     viewModelScope.launch {
         when (val r = a.deleteMcpPlugin(name)) {
@@ -90,7 +95,7 @@ fun ChatViewModel.deleteMcpPlugin(name: String) {
 }
 
 /** 解析当前活跃工作区路径（与 applySessionSpaceNow 优先级一致）。 */
-private fun ChatViewModel.resolveActiveWorkspace(): String {
+internal fun ChatViewModel.resolveActiveWorkspace(): String {
     val st = _state.value
     val sessionWs = st.sessions.firstOrNull { it.id == st.currentSessionId }
         ?.workspace?.takeUnless { it.isBlank() }
@@ -205,6 +210,102 @@ fun ChatViewModel.cancelPendingPluginInstall() {
     if (pending != null) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { java.io.File(pending.stagedPath).delete() }
+        }
+    }
+}
+
+/** 拉取远端插件商店索引（默认 Gitee 官方源，支持自定义索引 URL）。 */
+fun ChatViewModel.refreshPluginStore(force: Boolean = false) {
+    val cur = _state.value
+    if (cur.storeLoading) return
+    if (!force && cur.storeCatalog != null) return
+    val customUrl = com.hxy.codeforge.ui.settings.AppSettings.pluginStoreUrl.value
+    _state.update { it.copy(storeLoading = true, storeError = null) }
+    viewModelScope.launch {
+        val res = com.hxy.codeforge.core.PluginStoreClient.fetchCatalog(customUrl)
+        res.onSuccess { catalog ->
+            _state.update {
+                it.copy(
+                    storeCatalog = catalog,
+                    storeLoading = false,
+                    storeError = null,
+                )
+            }
+        }.onFailure { err ->
+            _state.update {
+                it.copy(
+                    storeLoading = false,
+                    storeError = err.message ?: tr("加载插件商店失败"),
+                )
+            }
+        }
+    }
+}
+
+/** 更新自定义插件商店源地址并立即刷新目录（空串恢复默认官方源）。 */
+fun ChatViewModel.updatePluginStoreUrl(url: String) {
+    com.hxy.codeforge.ui.settings.AppSettings.setPluginStoreUrl(url)
+    _state.update { it.copy(storeCatalog = null, storeError = null) }
+    refreshPluginStore(force = true)
+}
+
+/** 从远端插件商店下载并校验 `.cfplugin`，然后复用既有安全安装预览弹窗确认安装/升级。 */
+fun ChatViewModel.downloadStorePlugin(item: com.hxy.codeforge.model.StorePluginItem) {
+    if (_state.value.pluginBusy || _state.value.storeDownloadingId != null) return
+    val app = getApplication<android.app.Application>()
+    _state.update { it.copy(pluginBusy = true, storeDownloadingId = item.id) }
+    viewModelScope.launch(Dispatchers.IO) {
+        _state.value.pendingPluginInstall?.stagedPath?.let { runCatching { java.io.File(it).delete() } }
+
+        val dlRes = com.hxy.codeforge.core.PluginStoreClient.downloadToIncoming(app, item)
+        val staged = dlRes.getOrElse { err ->
+            _state.update {
+                it.copy(
+                    pluginBusy = false,
+                    storeDownloadingId = null,
+                    banner = Banner(trf("下载插件失败：{0}", err.message ?: ""), isError = true),
+                )
+            }
+            return@launch
+        }
+
+        val st = _state.value
+        val installed = PluginInstaller.listInstalled(app.filesDir, resolveActiveWorkspace())
+        val installedIds = installed.map { it.id }.toSet()
+        val manualIds = st.mcpPlugins.map { it.id }.filter { it !in installedIds }.toSet()
+        val builtinSlugs = BuiltinSkills.builtinSlugs(app)
+        val kernelTools = st.kernelConfig?.tools.orEmpty()
+        val fileName = "${item.id}-${item.version}.cfplugin"
+
+        when (val ir = PluginInstaller.inspectStagedPackage(
+            stagedFile = staged,
+            sourceFileName = fileName,
+            installedPlugins = installed,
+            kernelTools = kernelTools,
+            builtinSkillSlugs = builtinSlugs,
+            manualMcpIds = manualIds,
+        )) {
+            is PluginInstaller.InstallResult.Ok -> {
+                _state.update {
+                    it.copy(
+                        installedPlugins = installed,
+                        pendingPluginInstall = ir.value,
+                        pluginBusy = false,
+                        storeDownloadingId = null,
+                    )
+                }
+            }
+            is PluginInstaller.InstallResult.Err -> {
+                staged.delete()
+                _state.update {
+                    it.copy(
+                        pendingPluginInstall = null,
+                        pluginBusy = false,
+                        storeDownloadingId = null,
+                        banner = Banner(ir.message, isError = true),
+                    )
+                }
+            }
         }
     }
 }
@@ -478,91 +579,113 @@ fun ChatViewModel.syncPhoneControlPlugin() {
     }
 }
 
-internal suspend fun ChatViewModel.syncPhoneControlPluginNow() {
+internal suspend fun ChatViewModel.syncPhoneControlPluginNow(forceForTraffic: Boolean = false) {
     val app = getApplication<android.app.Application>()
     phoneSyncMutex.withLock {
-            val enabled = PhoneControlPrefs.config.value.masterEnabled
-            val targets = buildSet {
-                val activeWs = resolveActiveWorkspace()
-                if (activeWs.isNotBlank()) add(activeWs)
-                add(EnvKit.inboxSpace(app).absolutePath)
-                _state.value.projects.forEach { p ->
-                    if (p.workspace.isNotBlank()) add(p.workspace)
-                }
+        val phoneMasterOn = PhoneControlPrefs.config.value.masterEnabled
+        val targets = buildSet {
+            val activeWs = resolveActiveWorkspace()
+            if (activeWs.isNotBlank()) add(activeWs)
+            add(EnvKit.inboxSpace(app).absolutePath)
+            _state.value.projects.forEach { p ->
+                if (p.workspace.isNotBlank()) add(p.workspace)
             }
+        }
 
-            if (!enabled) {
-                PhoneToolDispatcher.stopServer()
-                withContext(Dispatchers.IO) {
-                    targets.forEach { ws -> PhoneSkillDeployer.sync(ws, false) }
-                }
-                val a = api
-                if (a != null) {
-                    val existing = (a.listPlugins() as? KernelApi.ApiResult.Ok)
-                        ?.value?.firstOrNull { it.id.equals("phone", ignoreCase = true) }
-                    if (existing != null) {
-                        a.deleteMcpPlugin("phone")
-                    }
-                    loadKernelExtras()
-                    refreshConfigSummary()
-                }
-                return@withLock
-            }
-
-            val endpoint = runCatching {
-                withContext(Dispatchers.IO) { PhoneToolDispatcher.startServer() }
-            }.getOrElse { e ->
+        // 1. 始终保持环回服务在线，为内置流量分析 `traffic` 通道（/mcp-traffic/<token>）提供零依赖服务；
+        //    这样 `traffic.net_traffic_inspect` 不走 `phone.*` 前缀，不会被 Go 内核 `routeTool` 隐藏。
+        val phoneEndpoint = runCatching {
+            withContext(Dispatchers.IO) { PhoneToolDispatcher.startServer() }
+        }.getOrElse { e ->
+            if (phoneMasterOn) {
                 PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(trf("MCP 服务启动失败：{0}", e.message))
-                return@withLock
             }
+            return@withLock
+        }
+        val trafficEndpoint = PhoneToolDispatcher.trafficEndpoint()
 
-            withContext(Dispatchers.IO) {
-                targets.forEach { ws -> PhoneSkillDeployer.sync(ws, true) }
+        withContext(Dispatchers.IO) {
+            targets.forEach { ws ->
+                PhoneSkillDeployer.sync(ws, phoneMasterOn)
+                TrafficSkillDeployer.sync(ws, true)
             }
+        }
 
-            val a = api ?: return@withLock
-            val existing = (a.listPlugins() as? KernelApi.ApiResult.Ok)
-                ?.value?.firstOrNull { it.id.equals("phone", ignoreCase = true) }
+        val a = api ?: return@withLock
+        val currentPlugins = (a.listPlugins() as? KernelApi.ApiResult.Ok)?.value.orEmpty()
 
-            if (existing == null || existing.endpoint != endpoint) {
-                if (existing != null) {
-                    a.deleteMcpPlugin("phone")
+        // 2. 始终同步内置 `traffic` 通道（与手机操控总开关完全解耦）
+        if (trafficEndpoint.isNotBlank()) {
+            val existingTraffic = currentPlugins.firstOrNull { it.id.equals("traffic", ignoreCase = true) }
+            if (existingTraffic == null || existingTraffic.endpoint != trafficEndpoint) {
+                if (existingTraffic != null) {
+                    a.deleteMcpPlugin("traffic")
                 }
-                when (
-                    val addRes = a.addMcpPlugin(
-                        name = "phone",
-                        displayName = tr("手机操控"),
-                        type = "mcp-http",
-                        command = "",
-                        args = emptyList(),
-                        endpoint = endpoint,
-                        description = tr("手机屏幕观察、界面操控、应用管理、系统设置、截屏录屏录音与日程通讯 MCP"),
-                    )
-                ) {
-                    is KernelApi.ApiResult.Err -> {
-                        PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(trf("向内核注册 @phone 失败：{0}", addRes.message))
-                    }
-                    is KernelApi.ApiResult.Ok -> Unit
-                }
-            } else if (!existing.configured || !existing.loaded) {
-                a.setPlugin("phone", true)
-            }
-
-            // 确认内核实际加载结果
-            val latest = (a.listPlugins() as? KernelApi.ApiResult.Ok)
-                ?.value?.firstOrNull { it.id.equals("phone", ignoreCase = true) }
-            if (latest?.loaded == true) {
-                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Running(
-                    port = endpoint.substringAfter("127.0.0.1:").substringBefore('/').toIntOrNull() ?: 0,
-                    endpoint = endpoint,
-                    toolCount = PhoneToolRegistry.tools.size,
+                a.addMcpPlugin(
+                    name = "traffic",
+                    displayName = tr("流量只读分析"),
+                    type = "mcp-http",
+                    command = "",
+                    args = emptyList(),
+                    endpoint = trafficEndpoint,
+                    description = tr("内置只读网络流量全自动抓包、按应用筛选与持续监测"),
                 )
-            } else if (latest != null && !latest.loaded) {
-                PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(tr("内核已登记 phone 插件，等待加载或初始化失败"))
+            } else if (!existingTraffic.configured || !existingTraffic.loaded) {
+                a.setPlugin("traffic", true)
             }
+        }
 
+        // 3. 按手机操控总开关同步 `phone` 通道（关闭时不杀共享环回 server，避免影响内置 `traffic` 通道）
+        val existingPhone = currentPlugins.firstOrNull { it.id.equals("phone", ignoreCase = true) }
+        if (!phoneMasterOn) {
+            PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Stopped
+            if (existingPhone != null) {
+                a.deleteMcpPlugin("phone")
+            }
             loadKernelExtras()
             refreshConfigSummary()
+            return@withLock
         }
+
+        if (existingPhone == null || existingPhone.endpoint != phoneEndpoint) {
+            if (existingPhone != null) {
+                a.deleteMcpPlugin("phone")
+            }
+            when (
+                val addRes = a.addMcpPlugin(
+                    name = "phone",
+                    displayName = tr("手机操控"),
+                    type = "mcp-http",
+                    command = "",
+                    args = emptyList(),
+                    endpoint = phoneEndpoint,
+                    description = tr("手机屏幕观察、界面操控、应用管理、系统设置、截屏录屏录音与日程通讯 MCP"),
+                )
+            ) {
+                is KernelApi.ApiResult.Err -> {
+                    PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(trf("向内核注册 @phone 失败：{0}", addRes.message))
+                }
+                is KernelApi.ApiResult.Ok -> Unit
+            }
+        } else if (!existingPhone.configured || !existingPhone.loaded) {
+            a.setPlugin("phone", true)
+        }
+
+        // 确认内核实际加载结果
+        val latest = (a.listPlugins() as? KernelApi.ApiResult.Ok)
+            ?.value?.firstOrNull { it.id.equals("phone", ignoreCase = true) }
+        if (latest?.loaded == true) {
+            PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Running(
+                port = phoneEndpoint.substringAfter("127.0.0.1:").substringBefore('/').toIntOrNull() ?: 0,
+                endpoint = phoneEndpoint,
+                toolCount = PhoneToolRegistry.tools.size,
+            )
+        } else if (latest != null && !latest.loaded) {
+            PhoneRuntime.mcpStatus.value = PhoneMcpStatus.Error(tr("内核已登记 phone 插件，等待加载或初始化失败"))
+        }
+
+        loadKernelExtras()
+        refreshConfigSummary()
+    }
 }
 

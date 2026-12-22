@@ -93,3 +93,35 @@ data class PendingPluginInstall(
     val requiresKernelSupport: Boolean = false,
     val kernelSupportReason: String = "",
 )
+
+/** 远端插件商店单条插件元数据（对齐 `codeforge-plugins/index.json`）。 */
+data class StorePluginItem(
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String = "",
+    val author: String = "",
+    val category: String = "general",
+    val type: String = "skill",
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val downloadUrl: String,
+    val tags: List<String> = emptyList(),
+    val homepage: String = "",
+    val updatedAt: String = "",
+)
+
+/** 远端插件商店索引快照。 */
+data class PluginStoreCatalog(
+    val storeName: String,
+    val sourceUrl: String,
+    val updatedAt: String = "",
+    val items: List<StorePluginItem> = emptyList(),
+)
+
+/** 商店插件相对于本地安装态的关系。 */
+enum class StoreInstallState {
+    NOT_INSTALLED,
+    INSTALLED,
+    UPDATE_AVAILABLE,
+}
