@@ -137,7 +137,7 @@ fun ToolCard(
                 DiffBadge(tool.diffAdded, tool.diffRemoved)
             }
             // 折叠态就要露出「回放」入口：历史卡默认收起，藏在展开区里等于没有
-            if (onFetchOutput != null && tool.output == null) {
+            if (onFetchOutput != null && tool.diff == null) {
                 Text(
                     text = tr("回放"),
                     style = MaterialTheme.typography.labelSmall,
@@ -218,22 +218,15 @@ fun ToolCard(
                             .weight(1f)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        diff.lines().forEach { line ->
-                            val color = when {
-                                line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF3E9B4F)
-                                line.startsWith("-") && !line.startsWith("---") ->
-                                    MaterialTheme.colorScheme.error
-                                line.startsWith("@@") -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
+                        DiffContract.diffRows(diff).rows.forEach { row ->
                             Text(
-                                text = line.ifEmpty { " " },
+                                text = row.line.ifEmpty { " " },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.5.sp,
                                     lineHeight = 17.sp,
                                 ),
-                                color = color,
+                                color = diffLineColor(row.kind),
                                 softWrap = false,
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                             )
@@ -259,6 +252,23 @@ fun isReadOnlyTool(name: String?): Boolean {
     if (local.startsWith("web_search") || local.startsWith("web_fetch")) return true
     return local in READ_ONLY_TOOLS
 }
+
+/**
+ * 会改文件的工作台工具：只有它们的改动能靠内核 `/api/diff` 回放。
+ *
+ * 只读工具（read_file 等）没有 diff 可补，给「回放」入口只会换来一句「没匹配到改动记录」。
+ * 带插件前缀的名字（`oss.write_file`）按最后一段匹配，与 [isReadOnlyTool] 同一套规则。
+ */
+internal fun isFileMutatingTool(name: String?): Boolean {
+    val local = (name ?: return false).substringAfter('.')
+    return local in FILE_MUTATING_TOOLS
+}
+
+private val FILE_MUTATING_TOOLS = setOf(
+    "write_file", "edit_file", "delete_file",
+    // 测试模型的工具 schema 用短名（{tool:"write"}）
+    "write", "edit",
+)
 
 private val READ_ONLY_TOOLS = setOf(
     "read_file", "read", "list_dir", "list_files", "search_files",
@@ -349,7 +359,7 @@ fun ExploreGroup(
                     .padding(start = 10.dp, top = 2.dp),
             ) {
                 tools.forEach { tool ->
-                    val fetch = if (tool.output == null && tool.state == ToolState.Ok) onFetchOutput else null
+                    val fetch = if (tool.diff == null && isFileMutatingTool(tool.name)) onFetchOutput else null
                     ToolCard(tool = tool, onFetchOutput = fetch)
                 }
             }
@@ -430,7 +440,16 @@ private fun MonoSection(label: String, body: String, tint: Color? = null) {
     }
 }
 
-/** diff 按行着色：`+` 绿、`-` 红、`@@` 灰。横向滚动，不折行。头部带「全屏」入口。 */
+/** 按跨端契约的语义色角色映射到 Material 主题色（与网页端 `.wb-diff` 配色对齐）。 */
+@Composable
+internal fun diffLineColor(kind: String): Color = when (DiffContract.colorRole(kind)) {
+    "success" -> Color(0xFF3E9B4F)
+    "error" -> MaterialTheme.colorScheme.error
+    "muted" -> MaterialTheme.colorScheme.onSurfaceVariant
+    else -> MaterialTheme.colorScheme.onSurface
+}
+
+/** diff 按行着色（分类走跨端契约 DiffContract）。横向滚动，不折行。头部带「全屏」入口。 */
 @Composable
 private fun DiffSection(diff: String, onFullscreen: () -> Unit) {
     Column(
@@ -460,21 +479,15 @@ private fun DiffSection(diff: String, onFullscreen: () -> Unit) {
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        diff.lines().take(120).forEach { line ->
-            val color = when {
-                line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF3E9B4F)
-                line.startsWith("-") && !line.startsWith("---") -> MaterialTheme.colorScheme.error
-                line.startsWith("@@") -> MaterialTheme.colorScheme.onSurfaceVariant
-                else -> MaterialTheme.colorScheme.onSurface
-            }
+        DiffContract.diffRows(diff).rows.take(120).forEach { row ->
             Text(
-                text = line.ifEmpty { " " },
+                text = row.line.ifEmpty { " " },
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp,
                     lineHeight = 17.sp,
                 ),
-                color = color,
+                color = diffLineColor(row.kind),
                 softWrap = false,
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             )

@@ -316,4 +316,29 @@ internal fun buildChatTranslations(map: MutableMap<String, TrEntry>) {
     put("已取消置顶会话", "Chat unpinned", "チャットのピン留めを解除しました", "대화 고정이 해제되었습니다")
     put("已置顶项目", "Project pinned", "プロジェクトをピン留めしました", "프로젝트가 고정되었습니다")
     put("已取消置顶项目", "Project unpinned", "プロジェクトのピン留めを解除しました", "프로젝트 고정이 해제되었습니다")
+
+    // 跨端显示契约（与网页端共用 display-parity.json）：工具卡片文案与后台任务用词
+    put("按名称查找文件", "Found files by name", "名前でファイルを検索", "이름으로 파일 찾기")
+    put("读取外置输出", "Read spilled output", "退避した出力を読み取り", "외부 저장 출력 읽기")
+    put("第 {0}–{1} 行", "lines {0}–{1}", "{0}–{1} 行目", "{0}–{1}번째 줄")
+    put("第 {0} 行", "line {0}", "{0} 行目", "{0}번째 줄")
+    put("读取技能参考文档", "Read skill reference doc", "スキル参考資料を読み取り", "스킬 참고 문서 읽기")
+    put("在后台启动", "Run in background", "バックグラウンドで起動", "백그라운드에서 실행")
+    put("在后台启动任务", "Started a background task", "バックグラウンドタスクを開始", "백그라운드 작업 시작")
+    put("查看后台任务列表", "Listed background tasks", "バックグラウンドタスク一覧を表示", "백그라운드 작업 목록 보기")
+    put("取消了后台任务", "Cancelled background task", "バックグラウンドタスクをキャンセル", "백그라운드 작업 취소")
+    put("使用插件 图片编辑", "Used Image Edit plugin", "プラグイン 画像編集を使用", "플러그인 이미지 편집 사용")
+    put("使用插件 图片编辑：{0}", "Used Image Edit plugin: {0}", "プラグイン 画像編集：{0}", "플러그인 이미지 편집: {0}")
+
+    // 协议对齐与模型弹层：ReAct 步骤、diff 回放、常用模型置顶与会话级模型绑定
+    put("第 {0} 步", "Step {0}", "ステップ {0}", "{0}단계")
+    put("该工具没有文件改动，无法回放 diff", "This tool has no file changes to replay", "このツールにはファイル変更がないため diff を再生できません", "이 도구에는 재생할 파일 변경이 없습니다")
+    put("内核没有该路径的改动记录", "No change record for this path", "このパスの変更記録はありません", "이 경로의 변경 기록이 없습니다")
+    put("全局", "Global", "グローバル", "전역")
+    put("本会话", "This chat", "この会話", "이 대화")
+    put("恢复跟随全局", "Follow global again", "グローバルに戻す", "전역 설정으로 돌아가기")
+    put("点模型即绑定到本会话", "Tap a model to bind it to this chat", "モデルを選ぶとこの会話に紐づきます", "모델을 탭하면 이 대화에 연결됩니다")
+    put("本会话跟随全局", "This chat follows global", "この会話はグローバルに従います", "이 대화는 전역 설정을 따릅니다")
+    put("本会话：{0}", "This chat: {0}", "この会話：{0}", "이 대화: {0}")
+    put("置顶", "Pinned", "ピン留め", "고정됨")
 }

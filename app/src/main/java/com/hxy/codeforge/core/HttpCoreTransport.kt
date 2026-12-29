@@ -54,6 +54,8 @@ class HttpCoreTransport(
         .build()
 
     private var ws: WebSocket? = null
+    @Volatile override var isConnected: Boolean = false
+        private set
     @Volatile private var currentSession = ""
     private var msgSeq = 0
     private val lastSeqBySession = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -115,6 +117,7 @@ class HttpCoreTransport(
         val socket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 everOpen.set(true)
+                isConnected = true
                 _events.tryEmit(CoreEvent.Link(connected = true))
                 send(JSONObject().put("type", "visibility").put("hidden", visibilityHidden))
             }
@@ -125,10 +128,12 @@ class HttpCoreTransport(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                isConnected = false
                 if (!done.isCompleted) done.complete(everOpen.get())
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                isConnected = false
                 if (!done.isCompleted) done.complete(everOpen.get())
             }
         })
@@ -141,6 +146,7 @@ class HttpCoreTransport(
 
     override fun disconnect() {
         running.set(false)
+        isConnected = false
         loopJob?.cancel()
         loopJob = null
         ws?.close(1000, "client closing")
@@ -155,21 +161,16 @@ class HttpCoreTransport(
         runCatching { client.connectionPool.evictAll() }
     }
 
-    override fun sendMessage(text: String, attachments: List<String>) {
-        sendMessageTo(currentSession, text, attachments)
+    override fun sendMessage(text: String, attachments: List<String>, options: MessageOptions) {
+        sendMessageTo(currentSession, text, attachments, options)
     }
 
-    override fun sendMessageTo(sessionId: String, text: String, attachments: List<String>): Boolean {
-        val o = JSONObject()
-            .put("type", "user_message")
-            // 必须携带显式锁定的 session_id，避免异步上传期间切会话导致串台；空值会触发服务端建新会话
-            .put("session_id", sessionId)
-            .put("text", text)
-        if (attachments.isNotEmpty()) {
-            o.put("attachments", JSONArray(attachments))
-        }
-        return send(o)
-    }
+    override fun sendMessageTo(
+        sessionId: String,
+        text: String,
+        attachments: List<String>,
+        options: MessageOptions,
+    ): Boolean = send(buildUserMessage(sessionId, text, attachments, options))
 
     override fun replay(sessionId: String, lastSeq: Long) {
         if (sessionId.isBlank()) return
@@ -338,3 +339,33 @@ class HttpCoreTransport(
             synchronized(store) { store.toList() }
     }
 }
+
+/**
+ * 组装上行 `user_message` 帧（纯函数，便于 JVM 单测覆盖三个可选字段）。
+ *
+ * 字段口径以内核 API.md 3.1 为准：
+ * - `session_id` 必须显式带上，避免异步上传期间切会话导致串台；
+ * - `thinking` / `model_id` **空值一律不下发** —— 发空串会被内核当成「显式指定」，
+ *   反而覆盖掉默认档位；
+ * - `phone_tools`：null = 不带该字段（内核按需自动给入口），
+ *   空数组 = 显式下发空数组（内核语义是「隐藏全部手机工具」）。
+ */
+internal fun buildUserMessage(
+    sessionId: String,
+    text: String,
+    attachments: List<String> = emptyList(),
+    options: MessageOptions = MessageOptions(),
+): JSONObject {
+    val o = JSONObject()
+        .put("type", "user_message")
+        .put("session_id", sessionId)
+        .put("text", text)
+    if (attachments.isNotEmpty()) {
+        o.put("attachments", JSONArray(attachments))
+    }
+    options.thinking.trim().takeIf { it.isNotEmpty() }?.let { o.put("thinking", it) }
+    options.modelId.trim().takeIf { it.isNotEmpty() }?.let { o.put("model_id", it) }
+    options.phoneTools?.let { o.put("phone_tools", JSONArray(it)) }
+    return o
+}
+

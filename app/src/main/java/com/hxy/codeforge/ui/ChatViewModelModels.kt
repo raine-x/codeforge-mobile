@@ -171,20 +171,25 @@ fun ChatViewModel.updateSubagentPolicy(policy: SubagentPolicy) {
     }
 }
 
-// 内置插件 @ 补全的回落映射：现役内核的触发词匹配（pluginTriggered）只认
-// 原生触发词，不认插件 id 形态——壳侧 @ 面板插 @vulnerability_research 时
-// 内核毫无反应，「选了等于没选」。内核触发词数据化版本会下发 triggers 字段，
-// 到时候优先走 API；映射只兜旧内核。@reverse_analysis 插件不用映射：它的原生触发词
-// @reverse_analysis 与 id 本来就一致。
-private val builtinMentionFallback = mapOf(
-    "vulnerability_research" to "vuln_hunt",
-)
+/**
+ * 内置插件 @ 补全的 token：只认内核 `/api/builtin-plugins` 下发的 triggers。
+ *
+ * 内核没下发 triggers（旧内核或空数组）时返回空串，不回落本地映射、也不猜 id：
+ * 本地表会与内核漂移（内核新增/改名插件时壳侧仍是旧值），插进去的 @token
+ * 内核不认，选了等于没选。
+ */
+internal fun builtinMentionToken(p: BuiltinPluginInfo): String =
+    p.triggers.asSequence()
+        .map { it.trim().removePrefix("@").trim() }
+        .firstOrNull { it.isNotEmpty() }
+        ?: ""
 
-/** 内置插件插入输入框的 token：内核下发的真实触发词优先，否则查回落映射，最后退回 id。 */
-private fun builtinMentionToken(p: BuiltinPluginInfo): String {
-    p.triggers.firstOrNull()?.let { return it.removePrefix("@") }
-    return builtinMentionFallback[p.id] ?: p.id.removePrefix("@")
-}
+/** 把内核内置插件映射成 @ 补全三元组；没有内核触发词的条目不进补全面。 */
+internal fun builtinMentionPlugins(list: List<BuiltinPluginInfo>): List<Triple<String, String, Boolean>> =
+    list.mapNotNull { p ->
+        val token = builtinMentionToken(p)
+        if (token.isEmpty()) null else Triple(token, p.name, p.enabled)
+    }
 
 /** 设置页：拉内置插件 / MCP 插件 / 技能（Ready 后调，幂等）。 */
 fun ChatViewModel.loadKernelExtras() {
@@ -195,9 +200,9 @@ fun ChatViewModel.loadKernelExtras() {
             is KernelApi.ApiResult.Ok -> _state.update {
                 it.copy(
                     builtinPluginInfos = r.value,
-                    // 旧 Triple 形态给 Composer 的 @ 补全：第一项是插入输入框的 token
-                    //（解析规则见 builtinMentionToken），第二项填内核下发的显示名。
-                    builtinPlugins = r.value.map { p -> Triple(builtinMentionToken(p), p.name, p.enabled) },
+                    // Triple 形态给 Composer 的 @ 补全：第一项是内核下发的真实触发词
+                    //（见 builtinMentionPlugins），第二项填内核下发的显示名。
+                    builtinPlugins = builtinMentionPlugins(r.value),
                 )
             }
             is KernelApi.ApiResult.Err -> Unit
@@ -759,6 +764,62 @@ internal fun ChatViewModel.seedDeepSeekIfEmpty(providers: List<KernelApi.Provide
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+// 常用模型置顶 / 会话级模型绑定
+
+/**
+ * 拉常用模型置顶列表（GET /api/models/pinned）。
+ *
+ * 内核没有 DELETE：取消置顶 = 把该 id 从列表里去掉再整体 POST 提交。
+ */
+fun ChatViewModel.loadPinnedModels(onResult: (List<String>) -> Unit) {
+    val a = api ?: run { onResult(emptyList()); return }
+    viewModelScope.launch {
+        when (val r = a.listPinnedModels()) {
+            is KernelApi.ApiResult.Ok -> onResult(r.value)
+            is KernelApi.ApiResult.Err -> onResult(emptyList())
+        }
+    }
+}
+
+/**
+ * 整体覆盖常用模型置顶列表（POST /api/models/pinned）。
+ *
+ * 失败时只挂横幅，**不回调** [onResult] —— 否则界面上的置顶态会被清成「全都没置顶」。
+ */
+fun ChatViewModel.setPinnedModels(models: List<String>, onResult: (List<String>) -> Unit) {
+    val a = api ?: run { bannerNoKernel(); return }
+    viewModelScope.launch {
+        when (val r = a.setPinnedModels(models)) {
+            is KernelApi.ApiResult.Ok -> onResult(r.value)
+            is KernelApi.ApiResult.Err ->
+                _state.update { it.copy(banner = Banner(r.message, true)) }
+        }
+    }
+}
+
+/**
+ * 会话级模型绑定（POST /api/sessions/model）。
+ *
+ * [modelId] 传空串 = 解除绑定、恢复跟随全局默认；不动全局默认模型，也不影响其它会话。
+ * 绑定成功后拉一次 context：换模型会换上下文窗口，输入卡的占比圈要跟着走。
+ */
+/** [onResult] 回传绑定后的模型 id（空串 = 已解除绑定，跟随全局默认）。 */
+fun ChatViewModel.bindSessionModel(sessionId: String, modelId: String, onResult: (String) -> Unit) {
+    val a = api ?: run { bannerNoKernel(); return }
+    viewModelScope.launch {
+        when (val r = a.bindSessionModel(sessionId, modelId)) {
+            is KernelApi.ApiResult.Ok -> {
+                onResult(r.value.modelId)
+                transport?.pullContext()
+            }
+            is KernelApi.ApiResult.Err -> {
+                _state.update { it.copy(banner = Banner(r.message, true)) }
+                onResult("")
             }
         }
     }

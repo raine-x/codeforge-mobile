@@ -359,9 +359,10 @@ private fun elapsedLabel(start: Long, now: Long): String {
     }
 }
 
-/** 取输出尾部 40 行且不超过 4000 字符：既够看最近发生的事，又不会拖垮布局。 */
-private fun outputTail(output: String): String {
-    if (output.isBlank()) return ""
-    val lines = output.trimEnd().takeLast(4000).lines()
-    return lines.takeLast(40).joinToString("\n")
-}
+/**
+ * 取输出尾部 40 行且不超过 4000 字符：既够看最近发生的事，又不会拖垮布局。
+ *
+ * 截断规则走跨端契约（DisplayContract.taskTail），与网页端共用同一份夹具：
+ * 字符截断落在行中间时丢掉那半行 —— 此前这里留下半行，两端口径不同。
+ */
+private fun outputTail(output: String): String = DisplayContract.taskTail(output)

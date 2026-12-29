@@ -69,6 +69,21 @@ internal object CoreFrames {
         reg("busy") { c -> CoreEvent.Busy(c.sid) }
         reg("idle", "done") { c -> CoreEvent.Idle(c.sid) }
 
+        // 被打断 / 被新任务取代的那一轮收尾：**只交耗时，不动运行态**。
+        // 内核随后还会发 idle 清掉新任务的忙状态，这里若当结束处理就会误杀正在跑的新一轮。
+        // 保留帧内原始 session_id（不回退 currentSession），后台会话的耗时不能记到前台头上。
+        reg("work_done") { c ->
+            CoreEvent.WorkDone(
+                sessionId = c.o.optString("session_id"),
+                workedMs = c.o.optLong("worked_ms", 0L),
+                startedAt = c.o.optLong("started_at", 0L),
+                interrupted = c.o.optBoolean("interrupted", false),
+            )
+        }
+
+        // 本轮用户输入已入内核历史（内核侧确认，不是新内容，别再画一条气泡）。
+        reg("user") { c -> CoreEvent.UserInput(c.sid, c.o.optString("text")) }
+
         reg("task") { c ->
             CoreEvent.TaskChanged(
                 id = c.o.optString("id"),
@@ -318,6 +333,8 @@ internal object CoreFrames {
                     archived = o.optLong("archived_at", 0L) > 0L,
                     pinnedAt = o.optLong("pinned_at", 0L),
                     workspacePinnedAt = o.optLong("workspace_pinned_at", 0L),
+                    // 会话级模型绑定（空串 = 跟随全局默认）
+                    modelId = o.optString("model_id"),
                 ),
             )
         }

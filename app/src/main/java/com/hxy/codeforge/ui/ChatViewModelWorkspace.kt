@@ -24,6 +24,7 @@ import com.hxy.codeforge.model.SessionItem
 import com.hxy.codeforge.model.SubagentPolicy
 import com.hxy.codeforge.ui.browser.ElementInsert
 import com.hxy.codeforge.ui.browser.PickedElement
+import com.hxy.codeforge.ui.chat.toolInputPath
 import com.hxy.codeforge.ui.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -418,36 +419,60 @@ fun ChatViewModel.resendUser(message: ChatMessage) {
     send(message.text, message.attachments)
 }
 
-/** 历史工具卡输出回放：/api/diff 拉回 diff/output 并挂回对应卡片。 */
+/**
+ * 历史工具卡 diff 回放：内核 `/api/diff` 按「会话 + 路径」给 diff。
+ *
+ * 内核没有 call_id 维度（API.md 2.5）—— 壳侧此前按 `call_id` 请求必然 400，
+ * 路径只能从工具入参里取；diff 文本不随历史持久化，所以是**先取 diff 再填卡片**。
+ */
 fun ChatViewModel.fetchToolReplay(callId: String) {
     val a = api ?: run { bannerNoKernel(); return }
     val sid = _state.value.currentSessionId
+    val path = _state.value.messages.asSequence()
+        .flatMap { it.tools.asSequence() }
+        .firstOrNull { it.id == callId }
+        ?.let { toolInputPath(it.input) }
+        .orEmpty()
+    if (path.isBlank()) {
+        _state.update { it.copy(banner = Banner(tr("该工具没有文件改动，无法回放 diff"), true)) }
+        return
+    }
     viewModelScope.launch {
-        when (val r = a.fetchToolReplay(sid, callId)) {
-            is KernelApi.ApiResult.Ok -> _state.update { s ->
-                val msgs = s.messages.toMutableList()
-                for (i in msgs.indices.reversed()) {
-                    val at = msgs[i].tools.indexOfFirst { it.id == callId }
-                    if (at >= 0) {
-                        // List 没有按位赋值：copy 整条消息，工具数组按位替换
-                        val m = msgs[i]
-                        val t = m.tools[at]
-                        msgs[i] = m.copy(
-                            tools = m.tools.mapIndexed { j, tc ->
-                                if (j == at) {
-                                    tc.copy(
-                                        output = t.output ?: r.value.second,
-                                        diff = t.diff ?: r.value.first,
-                                    )
-                                } else {
-                                    tc
-                                }
-                            },
-                        )
-                        break
-                    }
+        when (val r = a.fetchToolReplay(sid, path)) {
+            is KernelApi.ApiResult.Ok -> {
+                val diff = r.value.diff
+                if (diff.isNullOrEmpty()) {
+                    // 内核没匹配到这条路径的改动记录：把它的说明原样透出（路径写法不一致 / 文件已被回退）
+                    val note = r.value.note.ifBlank { tr("内核没有该路径的改动记录") }
+                    _state.update { it.copy(banner = Banner(note, true)) }
+                    return@launch
                 }
-                s.copy(messages = msgs)
+                _state.update { s ->
+                    val msgs = s.messages.toMutableList()
+                    for (i in msgs.indices.reversed()) {
+                        val at = msgs[i].tools.indexOfFirst { it.id == callId }
+                        if (at >= 0) {
+                            // List 没有按位赋值：copy 整条消息，工具数组按位替换
+                            val m = msgs[i]
+                            val t = m.tools[at]
+                            msgs[i] = m.copy(
+                                tools = m.tools.mapIndexed { j, tc ->
+                                    if (j == at) {
+                                        tc.copy(
+                                            diff = t.diff ?: diff,
+                                            diffAdded = if (tc.diffAdded > 0) tc.diffAdded else r.value.added,
+                                            diffRemoved = if (tc.diffRemoved > 0) tc.diffRemoved else r.value.removed,
+                                        )
+                                    } else {
+                                        tc
+                                    }
+                                },
+                            )
+                            break
+                        }
+                    }
+                    s.copy(messages = msgs)
+                }
             }
             is KernelApi.ApiResult.Err ->
                 _state.update { it.copy(banner = Banner(r.message, true)) }

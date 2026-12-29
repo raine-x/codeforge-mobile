@@ -688,6 +688,36 @@ class KernelApi(private val host: String, private val port: Int) {
     // 归档 / diff
 
     /**
+     * GET /api/sessions：全部未归档会话（含会话级模型绑定 `model_id`）。
+     *
+     * 模型弹层用它读「当前会话绑定的是哪个模型」—— 内核没有单独的查询端点，
+     * 会话列表项里的 `model_id` 就是唯一真相（空串 = 跟随全局默认）。
+     */
+    suspend fun listSessions(): ApiResult<List<com.hxy.codeforge.model.SessionItem>> =
+        get("/api/sessions") { body ->
+            val arr = JSONObject(body).optJSONArray("items") ?: org.json.JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id")
+                if (id.isEmpty()) {
+                    null
+                } else {
+                    com.hxy.codeforge.model.SessionItem(
+                        id = id,
+                        title = o.optString("title"),
+                        updatedAt = o.optLong("updated_at", 0L),
+                        busy = o.optBoolean("busy", false),
+                        workspace = o.optString("workspace"),
+                        workspaceName = o.optString("workspace_name"),
+                        pinnedAt = o.optLong("pinned_at", 0L),
+                        workspacePinnedAt = o.optLong("workspace_pinned_at", 0L),
+                        modelId = o.optString("model_id"),
+                    )
+                }
+            }
+        }
+
+    /**
      * GET /api/sessions?archived=1：已归档会话（归档管理页）。
      *
      * 这个端点的条目同样带 workspace/workspace_name/archived_at，
@@ -734,15 +764,32 @@ class KernelApi(private val host: String, private val port: Int) {
             )
         }
 
-    /** GET /api/diff?session=&call_id=：历史工具卡的 diff/output 回放。 */
-    suspend fun fetchToolReplay(sessionId: String, callId: String): ApiResult<Pair<String?, String?>> =
-        get("/api/diff?session=$sessionId&call_id=$callId") { body ->
-            val o = JSONObject(body)
-            val diff = o.optString("diff").takeIf { it.isNotEmpty() && it != "null" }
-            val output = o.optString("output").takeIf { it.isNotEmpty() && it != "null" }
-            if (diff == null && output == null) error("内核没有该调用的回放数据")
-            diff to output
+    /**
+     * GET /api/diff?session_id=&path=：历史工具卡的 diff 回放。
+     *
+     * 内核契约（API.md 2.5）：查询维度是「会话 + 路径 + 可选 step」，**没有 call_id 维度**，
+     * 响应也只有 `{path, step?, existed?, diff, added?, removed?, compare?, note?}` —— **没有 output 字段**。
+     * 壳侧此前请求的 `call_id` 必然 400，这里按内核契约改成 session_id + path。
+     */
+    suspend fun fetchToolReplay(sessionId: String, path: String): ApiResult<ToolReplay> =
+        get("/api/diff?session_id=${encode(sessionId)}&path=${encode(path)}") { body ->
+            parseToolReplay(JSONObject(body))
         }
+
+    /**
+     * `/api/diff` 的响应体。
+     *
+     * [note] 是内核在「按这个路径没匹配到本会话的改动记录」时给出的说明（diff 为空串）；
+     * [compare] 固定为 `current` —— 拿到的是「改动前 → 现在」的**累计**改动，不是当时那一次编辑的精确 diff。
+     */
+    data class ToolReplay(
+        val path: String = "",
+        val diff: String? = null,
+        val added: Int = 0,
+        val removed: Int = 0,
+        val compare: String = "",
+        val note: String = "",
+    )
 
     // 诊断 / 记忆 / 技能 / 插件
 
@@ -750,6 +797,152 @@ class KernelApi(private val host: String, private val port: Int) {
     suspend fun getHealth(): ApiResult<String> =
         get("/api/health") { body ->
             runCatching { JSONObject(body).toString(2) }.getOrDefault(body)
+        }
+
+    // 系统自检 / 用量
+
+    /** GET /api/doctor 的一条自检项。 */
+    data class DoctorCheck(
+        val name: String = "",
+        /** ok / warn / error */
+        val status: String = "ok",
+        val detail: String = "",
+    )
+
+    /** GET /api/doctor 的完整结果（运行态自检）。 */
+    data class DoctorReport(
+        /** ok / warn / error（整体状态，取各项最差者） */
+        val status: String = "ok",
+        val platform: String = "",
+        val cachedModels: List<String> = emptyList(),
+        val checks: List<DoctorCheck> = emptyList(),
+    )
+
+    /** GET /api/cost 的按模型聚合行。 */
+    data class CostModel(
+        val modelId: String = "",
+        val inputTokens: Long = 0L,
+        val cachedTokens: Long = 0L,
+        val cacheCreationTokens: Long = 0L,
+        val outputTokens: Long = 0L,
+        val totalTokens: Long = 0L,
+        val requests: Long = 0L,
+        val cacheHitPercent: Double = 0.0,
+    )
+
+    /** GET /api/cost 的汇总行。 */
+    data class CostSummary(
+        val inputTokens: Long = 0L,
+        val cachedTokens: Long = 0L,
+        val cacheCreationTokens: Long = 0L,
+        val outputTokens: Long = 0L,
+        val totalTokens: Long = 0L,
+        val requests: Long = 0L,
+        val cacheHitPercent: Double = 0.0,
+    )
+
+    /** GET /api/cost 的响应：全局用量 + （给了 session_id 才有）当前会话用量。 */
+    data class CostReport(
+        val global: CostSummary = CostSummary(),
+        val globalModels: List<CostModel> = emptyList(),
+        val sessionId: String = "",
+        val session: CostSummary? = null,
+        val sessionModels: List<CostModel> = emptyList(),
+    )
+
+    /**
+     * GET /api/doctor —— 运行态系统自检（模型密钥/热池、策略正则、Diff 契约、工作区、插件与技能）。
+     */
+    suspend fun getDoctor(): ApiResult<DoctorReport> =
+        get("/api/doctor") { body ->
+            val o = JSONObject(body)
+            val arr = o.optJSONArray("checks") ?: org.json.JSONArray()
+            DoctorReport(
+                status = o.optString("status", "ok"),
+                platform = o.optString("platform"),
+                cachedModels = o.optJSONArray("cached_models")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }
+                } ?: emptyList(),
+                checks = (0 until arr.length()).mapNotNull { i ->
+                    val c = arr.optJSONObject(i) ?: return@mapNotNull null
+                    DoctorCheck(
+                        name = c.optString("name"),
+                        status = c.optString("status", "ok"),
+                        detail = c.optString("detail"),
+                    )
+                },
+            )
+        }
+
+    /**
+     * GET /api/cost?session_id= —— 按模型聚合的 token 消耗与提示词缓存命中率。
+     *
+     * [sessionId] 传空串只取全局合计；传会话 id 则同时给出该会话的行与合计。
+     */
+    suspend fun getCost(sessionId: String = ""): ApiResult<CostReport> =
+        get(if (sessionId.isBlank()) "/api/cost" else "/api/cost?session_id=${encode(sessionId)}") { body ->
+            val o = JSONObject(body)
+            val g = o.optJSONObject("global")
+            val s = o.optJSONObject("session")
+            CostReport(
+                global = g?.let { parseCostSummary(it) } ?: CostSummary(),
+                globalModels = g?.optJSONArray("models")?.let { parseCostModels(it) } ?: emptyList(),
+                sessionId = o.optString("session_id"),
+                session = s?.let { parseCostSummary(it) },
+                sessionModels = s?.optJSONArray("models")?.let { parseCostModels(it) } ?: emptyList(),
+            )
+        }
+
+    // 常用模型置顶 / 会话级模型绑定
+
+    /** GET /api/models/pinned：输入栏快速切换区固定的常用模型 id 列表。 */
+    suspend fun listPinnedModels(): ApiResult<List<String>> =
+        get("/api/models/pinned") { body ->
+            val o = JSONObject(body)
+            val arr = o.optJSONArray("pinned") ?: org.json.JSONArray()
+            (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() }
+        }
+
+    /**
+     * POST /api/models/pinned：整体覆盖常用模型列表（内核自动去重清洗）。
+     *
+     * 内核只有 GET / POST 两种方法，没有 DELETE —— 取消置顶 = 把该 id 从列表里去掉再整体提交。
+     */
+    suspend fun setPinnedModels(models: List<String>): ApiResult<List<String>> =
+        post("/api/models/pinned", JSONObject().put("models", org.json.JSONArray(models))) { body ->
+            val o = JSONObject(body)
+            val arr = o.optJSONArray("pinned") ?: org.json.JSONArray()
+            (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() }
+        }
+
+    /**
+     * POST /api/sessions/model —— 给指定会话独立绑定模型。
+     *
+     * [modelId] 传空串表示解除绑定、恢复跟随全局默认；不动全局默认，也不影响其它会话。
+     * 返回该会话生效模型的显示名（便于界面直接显示）。
+     */
+    /** POST /api/sessions/model 的响应摘要。 */
+    data class SessionModelBinding(
+        val sessionId: String = "",
+        /** 生效模型 id（空串 = 已解除绑定，跟随全局默认）。 */
+        val modelId: String = "",
+        val displayName: String = "",
+    )
+
+    suspend fun bindSessionModel(sessionId: String, modelId: String): ApiResult<SessionModelBinding> =
+        post(
+            "/api/sessions/model",
+            JSONObject().put("session_id", sessionId).put("model_id", modelId),
+        ) { body ->
+            val o = JSONObject(body)
+            if (!o.optBoolean("ok", true)) {
+                throw IllegalStateException(o.optString("error").ifEmpty { "会话模型绑定失败" })
+            }
+            SessionModelBinding(
+                sessionId = o.optString("session_id").ifEmpty { sessionId },
+                modelId = o.optString("model_id"),
+                displayName = o.optString("display_name"),
+            )
         }
 
     /** GET /api/memory：记忆条目（字符串数组或 {items:[{id,content}]} 双形态）。 */
@@ -810,15 +1003,83 @@ class KernelApi(private val host: String, private val port: Int) {
                             description = o.optString("description"),
                             triggers = jsonStringList(o.optJSONArray("triggers")),
                             enabled = o.optBoolean("enabled", true),
+                            // scope 决定能不能编辑/删除：只有 workspace 与 global 是用户可写的层
+                            scope = o.optString("scope").ifEmpty { "workspace" },
+                            path = o.optString("path"),
+                            body = o.optString("body"),
                         )
                     }
                 }
             }
         }
 
+    // 技能增删改 + zip 导入导出
+
     /**
-     * 一个 MCP 插件的状态。
+     * POST /api/skills —— 在指定层级创建或更新技能。
      *
+     * 内核用同一个端点做「创建或更新」：[name] + [scope] 定位到技能目录，已存在就覆盖写回。
+     * [body] 是 SKILL.md 正文；[triggers] 是触发词列表。
+     */
+    suspend fun saveSkill(
+        name: String,
+        scope: String = "workspace",
+        displayName: String = "",
+        description: String = "",
+        triggers: List<String> = emptyList(),
+        body: String = "",
+        enabled: Boolean? = null,
+    ): ApiResult<Unit> = post("/api/skills", JSONObject().apply {
+        put("name", name)
+        put("scope", scope)
+        if (displayName.isNotBlank()) put("display_name", displayName)
+        if (description.isNotBlank()) put("description", description)
+        if (triggers.isNotEmpty()) put("triggers", org.json.JSONArray(triggers))
+        enabled?.let { put("enabled", it) }
+        put("body", body)
+    }) { body ->
+        val o = runCatching { JSONObject(body) }.getOrNull()
+        if (o != null && !o.optBoolean("ok", true)) {
+            throw IllegalStateException(o.optString("error").ifEmpty { "技能保存失败" })
+        }
+    }
+
+    /** PATCH /api/skills —— 切换指定层级技能的启用开关（原子写回 SKILL.md）。 */
+    suspend fun setSkillEnabled(name: String, scope: String, enabled: Boolean): ApiResult<Unit> =
+        request(
+            "PATCH",
+            "/api/skills",
+            JSONObject().apply {
+                put("name", name)
+                put("scope", scope)
+                put("enabled", enabled)
+            },
+        ) { }
+
+    /** DELETE /api/skills?name=&scope= —— 删除指定层级下的技能目录。 */
+    suspend fun deleteSkill(name: String, scope: String = "workspace"): ApiResult<Unit> =
+        request("DELETE", "/api/skills?name=${encode(name)}&scope=${encode(scope)}", null) { }
+
+    /** GET /api/skills/export?name= —— 导出技能 zip（application/zip 二进制流）。 */
+    suspend fun exportSkill(name: String): ApiResult<ByteArray> =
+        getBytes("/api/skills/export?name=${encode(name)}")
+
+    /**
+     * POST /api/skills/import?scope= —— 导入技能 zip（原始 zip 请求体，内核做防穿越与 zip bomb 校验）。
+     *
+     * 返回导入后的技能名。
+     */
+    suspend fun importSkill(zipBytes: ByteArray, scope: String = "workspace"): ApiResult<String> =
+        postBytes("/api/skills/import?scope=${encode(scope)}", zipBytes) { body ->
+            val o = JSONObject(body)
+            if (!o.optBoolean("ok", true)) {
+                throw IllegalStateException(o.optString("error").ifEmpty { "技能导入失败" })
+            }
+            o.optString("name")
+        }
+
+    /**
+     * 一个 MCP 插件的状态。     *
      * [configured] 与 [loaded] 必须分开看：
      * 内核 GET 返回 `enabled = configured && loaded`、`configured = 纯配置态`。
      * 停用后插件进程被卸载 → loaded=false → enabled=false，开关会「弹回」。
@@ -990,6 +1251,74 @@ class KernelApi(private val host: String, private val port: Int) {
     suspend fun deleteWorkspace(workspace: String): ApiResult<Unit> =
         request("DELETE", "/api/workspaces?workspace=${encode(workspace)}", null) { }
 
+    // 全局搜索（API.md 2.8）
+
+    /** /api/search 的单条命中（字段按内核 searchResultItem 的下发口径解析）。 */
+    data class SearchResultItem(
+        val type: String,
+        val id: String,
+        val title: String = "",
+        val subtitle: String = "",
+        val snippet: String = "",
+        val workspace: String = "",
+        val workspaceName: String = "",
+        val sessionId: String = "",
+        val seq: Int? = null,
+        val role: String = "",
+        val origin: String = "",
+        val archived: Boolean? = null,
+        val messageCount: Int? = null,
+        val memoryId: Long = 0L,
+        val skillName: String = "",
+        val scope: String = "",
+        val enabled: Boolean? = null,
+        val path: String = "",
+        val fullPath: String = "",
+        val updatedAt: String = "",
+        val score: Int = 0,
+    )
+
+    /** /api/search 的响应：`{ok, query, total, truncated, counts, results}`。 */
+    data class SearchResponse(
+        val ok: Boolean = true,
+        val query: String = "",
+        val total: Int = 0,
+        val truncated: Boolean = false,
+        val counts: Map<String, Int> = emptyMap(),
+        val results: List<SearchResultItem> = emptyList(),
+        val error: String = "",
+    )
+
+    /**
+     * GET /api/search —— 跨项目、会话、消息、记忆、技能与文件的全局检索。
+     *
+     * [types] 留空 = 全部类型；[archived] 取 all / 0 / 1；[limit] 内核上限 100。
+     * 关键词 trim 后为空直接返回 Err，不请求内核（内核也会 400）。
+     */
+    suspend fun search(
+        query: String,
+        types: List<String> = emptyList(),
+        workspace: String = "",
+        archived: String = "all",
+        limit: Int = 40,
+    ): ApiResult<SearchResponse> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return ApiResult.Err("搜索关键字不能为空")
+        val typeParam = types.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val path = buildString {
+            append("/api/search?q=").append(encode(keyword))
+            if (typeParam.isNotEmpty()) append("&types=").append(encode(typeParam.joinToString(",")))
+            if (workspace.isNotBlank()) append("&workspace=").append(encode(workspace))
+            if (archived.isNotBlank()) append("&archived=").append(encode(archived))
+            append("&limit=").append(limit.coerceIn(1, 100))
+        }
+        return get(path) { body ->
+            val parsed = parseSearchResponse(body)
+            if (!parsed.ok) error(parsed.error.ifBlank { "搜索失败，请稍后重试" })
+            parsed
+        }
+    }
+
     /** GET /api/tree 的响应：root/path/parent/items + 读取错误（权限等）。 */
     data class TreeResult(
         val root: String = "",
@@ -1069,6 +1398,50 @@ class KernelApi(private val host: String, private val port: Int) {
     private suspend fun <T> post(path: String, body: org.json.JSONArray, parse: (String) -> T): ApiResult<T> =
         request("POST", path, body, parse)
 
+    /**
+     * GET 二进制流（技能 zip 导出）。
+     *
+     * 不能走 [request]：那条路径把响应体当文本读，zip 会被 UTF-8 解码毁掉。
+     */
+    private suspend fun getBytes(path: String): ApiResult<ByteArray> = withContext(Dispatchers.IO) {
+        if (!handshaked) {
+            (init() as? ApiResult.Err)?.let { return@withContext it as ApiResult<ByteArray> }
+        }
+        runCatching {
+            client.newCall(Request.Builder().url(base + path).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val err = resp.body?.string().orEmpty().take(120)
+                    return@withContext ApiResult.Err("HTTP ${resp.code}：$err")
+                }
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                if (bytes.isEmpty()) return@withContext ApiResult.Err("内核没有返回技能包内容")
+                ApiResult.Ok(bytes)
+            }
+        }.getOrElse { ApiResult.Err(it.message ?: it.javaClass.simpleName) }
+    }
+
+    /** POST 原始二进制体（技能 zip 导入）。 */
+    private suspend fun <T> postBytes(
+        path: String,
+        bytes: ByteArray,
+        parse: (String) -> T,
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
+        if (!handshaked) {
+            (init() as? ApiResult.Err)?.let { return@withContext it as ApiResult<T> }
+        }
+        runCatching {
+            val body = bytes.toRequestBody(
+                okhttp3.MediaType.Companion.run { "application/zip".toMediaType() },
+            )
+            client.newCall(Request.Builder().url(base + path).post(body).build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext ApiResult.Err("HTTP ${resp.code}：${text.take(120)}")
+                }
+                ApiResult.Ok(parse(text))
+            }
+        }.getOrElse { ApiResult.Err(it.message ?: it.javaClass.simpleName) }
+    }
     private suspend fun <T> request(
         method: String,
         path: String,
@@ -1099,6 +1472,26 @@ class KernelApi(private val host: String, private val port: Int) {
         }.getOrElse { ApiResult.Err(it.message ?: it.javaClass.simpleName) }
     }
 
+    companion object {
+        /**
+         * 进程级「当前内核 REST 客户端」。
+         *
+         * 内核就绪后由 ChatViewModel 创建客户端；模型弹层等**界面组件**也要调内核 REST，
+         * 但它们拿不到 ViewModel（界面组件不应反向依赖状态持有者）。
+         * 这里登记最近创建的实例，界面侧取回的是**同一个对象** —— 共用一套 Cookie 通道，
+         * 不会多握手一次，也不会出现两个客户端各持一套令牌。
+         */
+        @Volatile
+        private var latestInstance: KernelApi? = null
+
+        /** 取进程级最近创建的客户端（内核未就绪时返回 null）。 */
+        fun latest(): KernelApi? = latestInstance
+    }
+
+    init {
+        latestInstance = this
+    }
+
     /** 与 HttpCoreTransport 同款：只服务一个 host，不需要持久化。 */
     private class MemoryCookieJar : CookieJar {
         private val store = mutableListOf<Cookie>()
@@ -1114,6 +1507,67 @@ class KernelApi(private val host: String, private val port: Int) {
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
             synchronized(store) { store.toList() }
     }
+}
+
+/**
+ * 解析 `/api/search` 响应（API.md 2.8）。
+ *
+ * `seq` / `archived` / `message_count` / `enabled` 在内核是可选字段（omitempty/指针），
+ * 缺失或 null 必须保留 null，不能读成 0/false。
+ */
+internal fun parseSearchResponse(body: String): KernelApi.SearchResponse {
+    val o = JSONObject(body)
+    fun str(key: String): String = if (!o.has(key) || o.isNull(key)) "" else o.optString(key, "")
+    val countsObj = o.optJSONObject("counts")
+    val counts = buildMap {
+        if (countsObj != null) {
+            val keys = countsObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, countsObj.optInt(k, 0))
+            }
+        }
+    }
+    val arr = o.optJSONArray("results") ?: org.json.JSONArray()
+    val results = (0 until arr.length()).mapNotNull { i ->
+        val r = arr.optJSONObject(i) ?: return@mapNotNull null
+        val type = if (r.isNull("type")) "" else r.optString("type")
+        val id = if (r.isNull("id")) "" else r.optString("id")
+        if (type.isBlank() && id.isBlank()) return@mapNotNull null
+        fun rs(key: String): String = if (!r.has(key) || r.isNull(key)) "" else r.optString(key, "")
+        KernelApi.SearchResultItem(
+            type = type,
+            id = id,
+            title = rs("title"),
+            subtitle = rs("subtitle"),
+            snippet = rs("snippet"),
+            workspace = rs("workspace"),
+            workspaceName = rs("workspace_name"),
+            sessionId = rs("session_id"),
+            seq = if (r.has("seq") && !r.isNull("seq")) r.optInt("seq") else null,
+            role = rs("role"),
+            origin = rs("origin"),
+            archived = if (r.has("archived") && !r.isNull("archived")) r.optBoolean("archived") else null,
+            messageCount = if (r.has("message_count") && !r.isNull("message_count")) r.optInt("message_count") else null,
+            memoryId = r.optLong("memory_id", 0L),
+            skillName = rs("skill_name"),
+            scope = rs("scope"),
+            enabled = if (r.has("enabled") && !r.isNull("enabled")) r.optBoolean("enabled") else null,
+            path = rs("path"),
+            fullPath = rs("full_path"),
+            updatedAt = rs("updated_at"),
+            score = r.optInt("score", 0),
+        )
+    }
+    return KernelApi.SearchResponse(
+        ok = o.optBoolean("ok", true),
+        query = str("query"),
+        total = o.optInt("total", results.size),
+        truncated = o.optBoolean("truncated", false),
+        counts = counts,
+        results = results,
+        error = str("error"),
+    )
 }
 
 /** 解析 `/api/builtin-plugins` 单条 JSON（抽出以便 JVM 单测直接覆盖 P-031 三态语义）。 */
@@ -1138,3 +1592,53 @@ internal fun parseBuiltinPluginInfo(o: JSONObject): BuiltinPluginInfo? {
         },
     )
 }
+
+/**
+ * 解析 `/api/diff` 的响应体（抽出便于 JVM 单测直接覆盖内核契约）。
+ *
+ * 内核契约（API.md 2.5）：`{path, step?, existed?, diff, added?, removed?, compare?, note?}`。
+ * 注意**没有 output 字段** —— 历史工具卡的「输出」内核从不提供，别去读它。
+ */
+internal fun parseToolReplay(o: JSONObject): KernelApi.ToolReplay {
+    val diff = o.optString("diff").takeIf { it.isNotEmpty() && it != "null" }
+    return KernelApi.ToolReplay(
+        path = o.optString("path"),
+        diff = diff,
+        added = o.optInt("added", 0),
+        removed = o.optInt("removed", 0),
+        compare = o.optString("compare"),
+        note = o.optString("note"),
+    )
+}
+
+/** 解析 `/api/cost` 的 summary 段。 */
+internal fun parseCostSummary(o: JSONObject): KernelApi.CostSummary = KernelApi.CostSummary(
+    inputTokens = o.optLong("input_tokens", 0L),
+    cachedTokens = o.optLong("cached_tokens", 0L),
+    cacheCreationTokens = o.optLong("cache_creation_tokens", 0L),
+    outputTokens = o.optLong("output_tokens", 0L),
+    totalTokens = o.optLong("total_tokens", 0L),
+    requests = o.optLong("requests", 0L),
+    cacheHitPercent = o.optDouble("cache_hit_percent", 0.0),
+)
+
+/** 解析 `/api/cost` 的 models 数组（按模型聚合）。 */
+internal fun parseCostModels(arr: org.json.JSONArray): List<KernelApi.CostModel> =
+    (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val id = o.optString("model_id")
+        if (id.isBlank()) {
+            null
+        } else {
+            KernelApi.CostModel(
+                modelId = id,
+                inputTokens = o.optLong("input_tokens", 0L),
+                cachedTokens = o.optLong("cached_tokens", 0L),
+                cacheCreationTokens = o.optLong("cache_creation_tokens", 0L),
+                outputTokens = o.optLong("output_tokens", 0L),
+                totalTokens = o.optLong("total_tokens", 0L),
+                requests = o.optLong("requests", 0L),
+                cacheHitPercent = o.optDouble("cache_hit_percent", 0.0),
+            )
+        }
+    }

@@ -96,24 +96,71 @@ sealed interface CoreEvent {
         val status: String,
         val exitCode: Int = 0,
     ) : CoreEvent
+
+    /**
+     * 被打断 / 被新任务取代的那一轮收尾（内核 `work_done` 帧）。
+     *
+     * 语义要点：**只交耗时，不动运行态** —— 内核随后会发 `idle` 清掉新任务的忙状态，
+     * 这里若把它当「一轮结束」处理，会把正在跑的新一轮误判成结束。
+     */
+    data class WorkDone(
+        val sessionId: String,
+        val workedMs: Long = 0L,
+        val startedAt: Long = 0L,
+        val interrupted: Boolean = false,
+    ) : CoreEvent
+
+    /** 本轮用户输入已入内核历史（内核 `user` 帧）；不是新内容，界面别再画一条气泡。 */
+    data class UserInput(val sessionId: String, val text: String = "") : CoreEvent
+
 }
+
+/**
+ * 单轮上行消息的可选参数（内核 API.md 3.1 `user_message`）。
+ *
+ * - [thinking]：思考档位（如 `high`）。空串 = **不下发**，沿用内核当前档位。
+ * - [modelId]：单轮临时模型覆盖。空串 = **不下发**，跟随会话 / 全局默认模型。
+ * - [phoneTools]：手机操控工具白名单。`null` = **不下发该字段**（内核按需自动提供入口）；
+ *   空列表 = 显式下发空数组（内核语义是「隐藏全部手机工具」）。两者语义不同，不可混用。
+ */
+data class MessageOptions(
+    val thinking: String = "",
+    val modelId: String = "",
+    val phoneTools: List<String>? = null,
+)
 
 /** 内核通信传输抽象。 */
 interface CoreTransport {
 
     val events: SharedFlow<CoreEvent>
 
+    /** 当前底层 WebSocket 是否已处于打开连通态（用于 Activity 重建复用进程级传输时立即对齐 UI 状态）。 */
+    val isConnected: Boolean get() = false
+
     fun connect()
     fun disconnect()
     fun shutdown() = disconnect()
 
-    /** 发送用户消息；[attachments] 为相对工作区路径（如 `attachments/xxx`）。 */
-    fun sendMessage(text: String, attachments: List<String> = emptyList())
+    /**
+     * 发送用户消息；[attachments] 为相对工作区路径（如 `attachments/xxx`）。
+     *
+     * [options] 携带单轮可选字段（思考档位 / 临时模型 / 手机工具白名单），见 [MessageOptions]。
+     */
+    fun sendMessage(
+        text: String,
+        attachments: List<String> = emptyList(),
+        options: MessageOptions = MessageOptions(),
+    )
 
     /** 向显式指定的 [sessionId] 发送用户消息，不依赖共享可变的 currentSession，防止并发切会话串台。 */
-    fun sendMessageTo(sessionId: String, text: String, attachments: List<String> = emptyList()): Boolean {
+    fun sendMessageTo(
+        sessionId: String,
+        text: String,
+        attachments: List<String> = emptyList(),
+        options: MessageOptions = MessageOptions(),
+    ): Boolean {
         if (sessionId.isNotBlank()) setCurrentSession(sessionId)
-        sendMessage(text, attachments)
+        sendMessage(text, attachments, options)
         return true
     }
 

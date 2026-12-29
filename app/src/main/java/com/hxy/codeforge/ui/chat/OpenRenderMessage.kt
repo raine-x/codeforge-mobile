@@ -533,8 +533,11 @@ private fun HeadingBlock(block: RenderBlock, bodyStyle: TextStyle, caret: Boolea
 private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Boolean) {
     val lang = block.lang.trim().lowercase()
     val openTail = streaming && !block.closed
-    when (lang) {
-        "html", "htm" -> {
+    // 围栏别名走跨端契约（DisplayContract）：两端同一张词表，改一处两端同时生效。
+    // "xml" 仍单列在 else 分支：它只在内容确实是 SVG 时才按矢量图渲染。
+    val kind = DisplayContract.fenceKind(lang)
+    when {
+        kind == "html" -> {
             // AI 出的整页文档（题目页、解析展开、可点开的图表）：
             // 直接挂成可交互 WebView，按钮能点、答案能展开，不用来回切 App。
             // 若 ```html 围栏里装的其实是纯 <svg>...</svg>，优先走矢量图增量绘制。
@@ -559,7 +562,7 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
             }
         }
 
-        "svg" -> {
+        lang == "svg" -> {
             val liveSvg = when {
                 openTail -> remember(block.text) { buildStreamingSvgPreview(block.text) }
                 block.text.contains("<svg", ignoreCase = true) -> block.text
@@ -579,7 +582,7 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
             }
         }
 
-        "ui", "widget" -> {
+        lang == "ui" || lang == "widget" -> {
             if (openTail) {
                 InteractiveUiLoadingCard()
             } else {
@@ -595,7 +598,7 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
             }
         }
 
-        "image", "img", "图片" -> {
+        kind == "image" -> {
             if (!openTail && looksLikeSvgMarkup(block.text)) {
                 MessageSvgBlock(block.text)
             } else {
@@ -604,17 +607,17 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
             }
         }
 
-        "video", "视频" -> {
+        kind == "video" -> {
             val url = firstNonBlankLine(block.text)
             if (openTail || url == null) StreamingTailBlock(block.text) else MessageVideoBlock(url)
         }
 
-        "audio", "音频" -> {
+        kind == "audio" -> {
             val url = firstNonBlankLine(block.text)
             if (openTail || url == null) StreamingTailBlock(block.text) else MessageAudioBlock(url)
         }
 
-        "markdown", "md" -> {
+        lang == "markdown" || lang == "md" -> {
             // 只有整条回复就是这一个围栏时才解开（模型常这么包）；混排里的
             // markdown 围栏是真的代码样例，必须按代码显示。
             if (!soleBlock) {
@@ -1305,8 +1308,9 @@ private fun InlineSpans(
 
                     "audio" -> {
                         val label = span.text.ifBlank { span.src.substringAfterLast('/') }
-                        if (span.urlOrSrc().isNotBlank()) {
-                            withLink(link(span.urlOrSrc(), linkColor)) { append("♪ $label") }
+                        val audioUrl = span.urlOrSrc()
+                        if (audioUrl.isNotBlank() && DisplayContract.isLinkable(audioUrl)) {
+                            withLink(link(audioUrl, linkColor)) { append("♪ $label") }
                         } else {
                             append("♪ $label")
                         }
@@ -1449,7 +1453,12 @@ private fun AnnotatedString.Builder.appendRichText(
         buf.clear()
         val start = length
         withStyle(styleNow()) {
-            if (url.isNotBlank()) withLink(link(url, linkColor)) { append(text) } else append(text)
+            // 不在放行名单内的地址按纯文本渲染：既不挂链接，也不把文字丢掉
+            if (url.isNotBlank() && DisplayContract.isLinkable(url)) {
+                withLink(link(url, linkColor)) { append(text) }
+            } else {
+                append(text)
+            }
         }
         markHighlight(start)
     }
@@ -1472,7 +1481,11 @@ private fun AnnotatedString.Builder.appendRichText(
             val urlText = raw.substring(i, end)
             val start = length
             withStyle(styleNow()) {
-                withLink(link(urlText, linkColor)) { append(urlText) }
+                if (DisplayContract.isLinkable(urlText)) {
+                    withLink(link(urlText, linkColor)) { append(urlText) }
+                } else {
+                    append(urlText)
+                }
             }
             markHighlight(start)
             i = end

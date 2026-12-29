@@ -68,9 +68,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.hxy.codeforge.core.KernelApi
 import com.hxy.codeforge.model.PermissionMode
 import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
+import com.hxy.codeforge.ui.common.noRippleClickable
+import com.hxy.codeforge.ui.settings.AppSettings
 import com.hxy.codeforge.ui.theme.Clay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -117,7 +120,6 @@ private enum class PickerPage(val title: String) {
     Thinking("思考强度"),
     Permission("权限模式"),
 }
-
 // 弹层骨架
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,6 +153,33 @@ fun ModelPickerSheet(
     modelInLibrary: Boolean = true,
 ) {
     var page by rememberSaveable { mutableStateOf(PickerPage.Main) }
+
+    // 常用模型置顶（/api/models/pinned）与会话级模型绑定（/api/sessions/model）。
+    // 弹层是纯界面组件、拿不到 ViewModel，因此直接用 core 的 KernelApi 客户端：
+    // KernelApi.latest() 就是内核就绪后由 ChatViewModel 创建的那一个，共用同一套 Cookie 通道。
+    val kernelScope = rememberCoroutineScope()
+    var pinnedModelIds by remember { mutableStateOf(emptyList<String>()) }
+
+    LaunchedEffect(Unit) {
+        val api = KernelApi.latest() ?: return@LaunchedEffect
+        when (val r = api.listPinnedModels()) {
+            is KernelApi.ApiResult.Ok -> pinnedModelIds = r.value
+            is KernelApi.ApiResult.Err -> Unit
+        }
+    }
+
+    /** 置顶 / 取消置顶：内核只有 GET/POST，取消置顶 = 从列表去掉再整体提交。 */
+    val togglePin: (String) -> Unit = { modelId ->
+        kernelScope.launch {
+            val api = KernelApi.latest() ?: return@launch
+            val want = modelId !in pinnedModelIds
+            val next = if (want) pinnedModelIds + modelId else pinnedModelIds - modelId
+            when (val r = api.setPinnedModels(next)) {
+                is KernelApi.ApiResult.Ok -> pinnedModelIds = r.value
+                is KernelApi.ApiResult.Err -> Unit
+            }
+        }
+    }
 
     // 子页打开时返回键先回主页，而不是关掉整个弹层
     BackHandler(enabled = page != PickerPage.Main) {
@@ -217,6 +246,8 @@ fun ModelPickerSheet(
                             currentProviderId = currentProviderId,
                             kernelModelId = kernelModelId,
                             modelInLibrary = modelInLibrary,
+                            pinnedModelIds = pinnedModelIds,
+                            onTogglePin = togglePin,
                             onGoProvider = { page = PickerPage.Provider },
                             onGoThinking = { page = PickerPage.Thinking },
                             onGoPermission = { page = PickerPage.Permission },
@@ -352,6 +383,10 @@ private fun MainPage(
     currentProviderId: String = "",
     kernelModelId: String = "",
     modelInLibrary: Boolean = true,
+    /** 常用模型置顶列表（内核 /api/models/pinned）。 */
+    pinnedModelIds: List<String> = emptyList(),
+    /** 点模型行尾的图钉：置顶 / 取消置顶该模型。 */
+    onTogglePin: (String) -> Unit = {},
     onGoProvider: () -> Unit,
     onGoThinking: () -> Unit,
     onGoPermission: () -> Unit,
@@ -374,9 +409,24 @@ private fun MainPage(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
     )
+
+    // 点模型即全局切换；选中标记高亮全局生效模型。
+    val pickModel: (String) -> Unit = { modelId -> onModelSelect(modelId) }
+    val isSelected: (com.hxy.codeforge.model.LibraryModel) -> Boolean = { m ->
+        m.id == currentModel || m.name == currentModel
+    }
     // 模型按供应商分组；选了供应商就只看那家的。
     val groups = remember(libraryModels, providerDetails, currentProviderId) {
         buildModelGroups(libraryModels, providerDetails, currentProviderId)
+    }
+    // 置顶的常用模型排在供应商分组之前（内核 /api/models/pinned 的顺序即展示顺序）。
+    val visibleModels = if (currentProviderId.isNotBlank()) {
+        libraryModels.filter { it.provider == currentProviderId }
+    } else {
+        libraryModels
+    }
+    val pinnedModels = remember(visibleModels, pinnedModelIds) {
+        pinnedModelIds.mapNotNull { id -> visibleModels.firstOrNull { it.id == id } }
     }
     Column(
         modifier = Modifier
@@ -384,6 +434,24 @@ private fun MainPage(
             .heightIn(max = 62.dp * 3)
             .verticalScroll(rememberScrollState()),
     ) {
+        // 置顶区
+        if (pinnedModels.isNotEmpty()) {
+            Text(
+                text = tr("置顶"),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 2.dp),
+            )
+            pinnedModels.forEach { m ->
+                ModelRow(
+                    option = ModelOption(name = m.name.ifBlank { m.id }, badge = null, subtitle = ""),
+                    selected = isSelected(m),
+                    pinned = true,
+                    onTogglePin = { onTogglePin(m.id) },
+                    onClick = { pickModel(m.id) },
+                )
+            }
+        }
         groups.forEach { g ->
             // 分组标题 = 供应商显示名 + 缺 Key 标记
             Row(
@@ -405,11 +473,14 @@ private fun MainPage(
                     )
                 }
             }
-            g.models.forEach { m ->
+            // 已置顶的模型在上面单独成组，这里跳过，避免出现两次
+            g.models.filterNot { it.id in pinnedModelIds }.forEach { m ->
                 ModelRow(
                     option = ModelOption(name = m.name.ifBlank { m.id }, badge = null, subtitle = ""),
-                    selected = m.id == currentModel || m.name == currentModel,
-                    onClick = { onModelSelect(m.id) },
+                    selected = isSelected(m),
+                    pinned = m.id in pinnedModelIds,
+                    onTogglePin = { onTogglePin(m.id) },
+                    onClick = { pickModel(m.id) },
                 )
             }
         }
@@ -461,7 +532,15 @@ private fun MainPage(
 }
 
 @Composable
-private fun ModelRow(option: ModelOption, selected: Boolean, onClick: () -> Unit) {
+private fun ModelRow(
+    option: ModelOption,
+    selected: Boolean,
+    onClick: () -> Unit,
+    /** 是否已置顶（常用模型）。 */
+    pinned: Boolean = false,
+    /** 图钉按钮：置顶 / 取消置顶；null = 不显示。 */
+    onTogglePin: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -494,6 +573,18 @@ private fun ModelRow(option: ModelOption, selected: Boolean, onClick: () -> Unit
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        if (onTogglePin != null) {
+            // 图钉：置顶的常用模型排在列表最前，再点一下即取消置顶
+            GlyphIcon(
+                glyph = Glyph.Pin,
+                size = 15.dp,
+                color = if (pinned) Clay else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onTogglePin() }
+                    .padding(6.dp),
             )
         }
         if (selected) {

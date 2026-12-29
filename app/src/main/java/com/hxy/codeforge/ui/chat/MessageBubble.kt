@@ -29,6 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -631,9 +634,19 @@ private fun RenderLegacyTools(
     }
 }
 
-/** 历史工具卡（load 回来 output 为空）给「回放」入口：/api/diff 拉取。 */
+/**
+ * 历史工具卡的「回放」入口：内核 `/api/diff` 只能补回**文件改动的 diff 文本**
+ * （diff 不随历史持久化），所以只对写类工具、且卡片上还没有 diff 时给入口。
+ *
+ * 旧判据是「output 为空」，但历史回放与实时折叠都会把 output 填成字符串（非 null），
+ * 结果入口永远不出现 —— 回放等于没有。
+ */
 private fun replayOf(tool: ToolCall, onFetchOutput: ((String) -> Unit)?): ((String) -> Unit)? =
-    if (tool.output == null && tool.state == ToolState.Ok) onFetchOutput else null
+    if (tool.diff == null && isFileMutatingTool(tool.name) && tool.state != ToolState.Running) {
+        onFetchOutput
+    } else {
+        null
+    }
 
 /** 正文段：verbatim 走等宽纯文本，其余交给 OpenRender 块渲染。 */
 @Composable
@@ -666,6 +679,9 @@ private fun BodyText(message: ChatMessage, text: String, caret: Boolean) {
  *  - 历史消息（非流式）→ 默认收起。
  *
  * 展开态**限高约 5 行**并随流式增长自动贴底滚动 —— 长思考不再把回答顶出屏幕。
+ * 展开内容分两条渲染路径：[live] 时走 [LiveThinkingText]（按段 LazyColumn，排版成本
+ * 只跟可见区挂钩）；流结束或用户点开回看时走整段一个 Text（text 不再变化，全量排版
+ * 只发生一次，长按选择完整）。
  *
  * [live] 由调用方判定：这条思考是不是「整条消息里最后一段、且流还在跑」。
  * 不能再用 `message.streaming && message.text.isBlank()` 推断 —— 一轮里可能
@@ -695,12 +711,6 @@ private fun ThinkingBlock(
         animationSpec = tween(180),
         label = "thinking-chevron",
     )
-
-    val scrollState = rememberScrollState()
-    // 流式增长时贴底：maxValue 要等布局完成才更新，animateScrollTo 追最新值
-    LaunchedEffect(text, live, expanded) {
-        if (live && expanded) scrollState.animateScrollTo(scrollState.maxValue)
-    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -740,20 +750,106 @@ private fun ThinkingBlock(
             enter = fadeIn(tween(140)) + expandVertically(tween(180)),
             exit = fadeOut(tween(100)) + shrinkVertically(tween(160)),
         ) {
-            SelectionContainer {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    // 限高 ≈ 5 行（bodySmall 13sp×~1.4 行高 ×5 ≈ 115dp），超高内部滚动
-                    modifier = Modifier
-                        .padding(start = 2.dp, top = 2.dp)
-                        .heightIn(max = 118.dp)
-                        .verticalScroll(scrollState),
-                )
+            val textColor = MaterialTheme.colorScheme.onSurfaceVariant
+            if (live) {
+                SelectionContainer {
+                    LiveThinkingText(text = text, color = textColor)
+                }
+            } else {
+                // 限高 ≈ 5 行（bodySmall 13sp×~1.4 行高 ×5 ≈ 115dp），超高内部滚动
+                val scrollState = rememberScrollState()
+                SelectionContainer {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColor,
+                        modifier = Modifier
+                            .padding(start = 2.dp, top = 2.dp)
+                            .heightIn(max = 118.dp)
+                            .verticalScroll(scrollState),
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * 流式中的思考正文：按段落拆成 LazyColumn 条目，每个条目是一个独立的 Text。
+ *
+ * 不能沿用整段一个 Text：Compose 的 Text 没有增量排版，text 变一个字就重建整段布局；
+ * 外面再套 verticalScroll 时子节点拿到的高度约束是无限大，屏幕外的行也照样排版 ——
+ * 思考越长每帧越贵，一两万字时单帧就超过 16ms 预算（P-071）。
+ * 拆段后已完成的段落字符串实例不变，对应节点直接跳过；LazyColumn 只组合视口内
+ * （≈118dp）的条目，每帧排版成本与可见区挂钩，而不是与全文长度挂钩。
+ *
+ * 贴底用瞬时 [LazyListState.scrollToItem] 而不是 animateScrollTo：后者是 spring 动画，
+ * 以 text 为 key 时每个增量都会把它取消重启，思考期间这块区域每帧都处在滚动动画里。
+ */
+@Composable
+private fun LiveThinkingText(text: String, color: Color) {
+    // 切分器不是快照状态，组合期直接调用：流式只在末尾追加，上一版除末段外的段落全部复用
+    val splitter = remember { StreamingParagraphSplitter() }
+    val paragraphs = splitter.split(text)
+    val listState = rememberLazyListState()
+    LaunchedEffect(paragraphs.size, text.length) {
+        // 末尾 1dp 哨兵的索引：滚到它才能让最后一段完整露出来（P-002）
+        listState.scrollToItem(paragraphs.size)
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 118.dp),
+    ) {
+        itemsIndexed(paragraphs, key = { i, _ -> i }) { _, paragraph ->
+            Text(
+                text = paragraph,
+                style = MaterialTheme.typography.bodySmall,
+                color = color,
+                modifier = Modifier.padding(start = 2.dp),
+            )
+        }
+        item(key = "__tail__") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp),
+            )
+        }
+    }
+}
+
+/** [splitParagraphsIncremental] 的有状态封装：记住上一版全文与切段，供组合期直接调用。 */
+internal class StreamingParagraphSplitter {
+    private var lastText: String = ""
+    // 初值与 "".split('\n') 对齐（得到 listOf("")），首帧空文本不至于返回空列表
+    private var lastParagraphs: List<String> = listOf("")
+
+    fun split(text: String): List<String> {
+        if (text == lastText) return lastParagraphs
+        val next = splitParagraphsIncremental(lastText, lastParagraphs, text)
+        lastText = text
+        lastParagraphs = next
+        return next
+    }
+}
+
+/**
+ * 增量切段：[text] 以 [lastText] 为前缀（流式追加）时，上一版除末段外的段落直接复用，
+ * 只重切「旧尾段 + 新追加部分」；非前缀替换（编辑 / 重生成）整段重切。
+ * 结果与 `text.split('\n')` 逐项相等；末元素是尚未闭合的尾段（刚输出换行的瞬间为空串）。
+ */
+internal fun splitParagraphsIncremental(
+    lastText: String,
+    lastParagraphs: List<String>,
+    text: String,
+): List<String> {
+    if (lastText.isEmpty() || !text.startsWith(lastText)) return text.split('\n')
+    val lastTail = lastParagraphs.lastOrNull() ?: ""
+    // 旧尾段在 lastText 里的起点：从这里到新末尾只有它可能含新的换行
+    val tailStart = lastText.length - lastTail.length
+    return lastParagraphs.dropLast(1) + text.substring(tailStart).split('\n')
 }
 
 // 过程组折叠

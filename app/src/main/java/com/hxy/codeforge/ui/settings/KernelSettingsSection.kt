@@ -1,5 +1,7 @@
 package com.hxy.codeforge.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,16 +31,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hxy.codeforge.core.EnvKit
+import com.hxy.codeforge.core.KernelApi
+import com.hxy.codeforge.model.SkillInfo
 import com.hxy.codeforge.model.SubagentPolicy
 import com.hxy.codeforge.ui.ChatViewModel
 import com.hxy.codeforge.ui.addMcpPlugin
@@ -60,7 +67,10 @@ import com.hxy.codeforge.ui.updateAgentConfig
 import com.hxy.codeforge.ui.updateMemory
 import com.hxy.codeforge.ui.updateRetryConfig
 import com.hxy.codeforge.ui.updateSubagentPolicy
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hxy.codeforge.ui.common.tr
 import com.hxy.codeforge.ui.common.trf
 
@@ -195,7 +205,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
             text = trf(
                 "当前：{0} tokens（占窗口 {1}%）\n{2}{3}",
                 usage.used,
-                (usage.displayFraction * 100).toInt(),
+                usage.displayPercent,
                 windowText,
                 compressedText,
             ),
@@ -211,13 +221,6 @@ fun KernelSettingsSection(vm: ChatViewModel) {
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
-    } else {
-        Text(
-            text = tr("占用随每轮对话更新；超过阈值内核会自动摘要压缩。"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
-        )
     }
     var compressing by remember { mutableStateOf(false) }
     var compressFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -333,7 +336,7 @@ fun KernelSettingsSection(vm: ChatViewModel) {
     var notifyOn by rememberSaveable { mutableStateOf(AppSettings.notifyEnabled.value) }
     SwitchRow(
         title = tr("任务完成/审批通知"),
-        subtitle = tr("页面在后台时，长任务结束与审批请求发系统通知（审批可在通知栏直接批准/拒绝）"),
+        subtitle = tr("后台完成与审批通知"),
         checked = notifyOn,
         onChange = { notifyOn = it; vm.setNotifyEnabled(it) },
     )
@@ -343,6 +346,150 @@ fun KernelSettingsSection(vm: ChatViewModel) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp),
     )
+
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant,
+        modifier = Modifier.padding(vertical = 14.dp),
+    )
+
+    // 诊断：系统自检 + Token 用量
+    DiagnosticsBlock(vm)
+}
+
+/**
+ * 诊断区：系统自检（`GET /api/doctor`）与 Token 用量 / 缓存命中（`GET /api/cost`）。
+ *
+ * 自检结果要**逐条**展示 —— 内核给的是 `{status, platform, cached_models, checks:[…]}`，
+ * 只报一句「正常」等于把有用的细节（哪条策略正则无效、哪个工作区不可用）藏起来。
+ */
+@Composable
+private fun DiagnosticsBlock(vm: ChatViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var doctor by remember { mutableStateOf<KernelApi.DoctorReport?>(null) }
+    var doctorError by remember { mutableStateOf<String?>(null) }
+    var cost by remember { mutableStateOf<KernelApi.CostReport?>(null) }
+    var costError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    SettingsLabel(tr("诊断"))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+        SavePillSmall(tr("运行系统自检")) {
+            if (busy) return@SavePillSmall
+            busy = true
+            doctor = null
+            doctorError = null
+            scope.launch {
+                val api = vm.api
+                if (api == null) {
+                    busy = false
+                    doctorError = tr("内核未连接")
+                    return@launch
+                }
+                when (val r = api.getDoctor()) {
+                    is KernelApi.ApiResult.Ok -> doctor = r.value
+                    is KernelApi.ApiResult.Err -> doctorError = r.message
+                }
+                busy = false
+            }
+        }
+        SavePillSmall(tr("查看 Token 用量")) {
+            if (busy) return@SavePillSmall
+            busy = true
+            cost = null
+            costError = null
+            scope.launch {
+                val api = vm.api
+                if (api == null) {
+                    busy = false
+                    costError = tr("内核未连接")
+                    return@launch
+                }
+                when (val r = api.getCost(state.currentSessionId)) {
+                    is KernelApi.ApiResult.Ok -> cost = r.value
+                    is KernelApi.ApiResult.Err -> costError = r.message
+                }
+                busy = false
+            }
+        }
+    }
+    doctorError?.let {
+        Text(
+            text = it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
+    doctor?.let { d ->
+        Text(
+            text = trf(
+                "自检：{0} · 平台 {1} · 热池 {2} 个模型",
+                doctorStatusLabel(d.status),
+                d.platform,
+                d.cachedModels.size,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        d.checks.forEach { c ->
+            Text(
+                text = trf("[{0}] {1}：{2}", doctorStatusLabel(c.status), c.name, c.detail),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (c.status.equals("ok", ignoreCase = true)) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
+        }
+    }
+    costError?.let {
+        Text(
+            text = it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
+    cost?.let { c ->
+        c.session?.let { s ->
+            Text(
+                text = trf(
+                    "本会话：输入 {0} · 输出 {1} · 合计 {2} · 缓存命中 {3}%",
+                    s.inputTokens,
+                    s.outputTokens,
+                    s.totalTokens,
+                    s.cacheHitPercent.toInt(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
+        }
+        Text(
+            text = trf(
+                "合计：输入 {0} · 输出 {1} · 合计 {2} · 缓存命中 {3}%",
+                c.global.inputTokens,
+                c.global.outputTokens,
+                c.global.totalTokens,
+                c.global.cacheHitPercent.toInt(),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp),
+        )
+    }
+}
+
+/** 自检状态标签（内核给 ok / warn / error）。 */
+private fun doctorStatusLabel(status: String): String = when (status.lowercase()) {
+    "ok" -> tr("正常")
+    "warn" -> tr("警告")
+    "error" -> tr("异常")
+    else -> status
 }
 
 // 记忆
@@ -364,12 +511,6 @@ fun MemorySection(vm: ChatViewModel) {
     LaunchedEffect(Unit) { vm.loadKernelExtras() }
 
     SettingsLabel(trf("记忆（{0}）", state.memories.size))
-    Text(
-        text = tr("内核按工作区隔离记忆；对话中让模型保存的条目也会出现在这里。"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 6.dp),
-    )
     if (state.memories.isEmpty()) {
         Text(
             text = tr("暂无记忆（对话中让模型保存，或在这里手动新增）。"),
@@ -482,15 +623,63 @@ fun MemorySection(vm: ChatViewModel) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 fun SkillsSection(vm: ChatViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     LaunchedEffect(Unit) { vm.loadKernelExtras() }
+
+    var editorTarget by remember { mutableStateOf<SkillInfo?>(null) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<SkillInfo?>(null) }
+    var feedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    // 导入 zip：系统选择器拿字节流，直接喂内核 /api/skills/import（内核做防穿越与 zip bomb 校验）
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input -> input.readBytes() }
+                }.getOrNull()
+            }
+            val api = vm.api
+            when {
+                bytes == null || bytes.isEmpty() -> feedback = false to tr("读取技能包失败")
+                api == null -> feedback = false to tr("内核未连接")
+                else -> when (val r = api.importSkill(bytes, "workspace")) {
+                    is KernelApi.ApiResult.Ok -> {
+                        vm.loadKernelExtras()
+                        feedback = true to trf("已导入技能 {0}", r.value)
+                    }
+                    is KernelApi.ApiResult.Err -> feedback = false to r.message
+                }
+            }
+        }
+    }
 
     SettingsLabel(trf("技能（{0}）", state.skillInfos.size))
     Text(
-        text = tr("技能由工作区的 SKILL.md 发现；输入框里键入 @ 可补全技能与内置插件。"),
+        text = tr("输入框键入 @ 调用技能"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
     )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+        SavePillSmall(tr("新增技能")) {
+            editorTarget = null
+            editorOpen = true
+        }
+        SavePillSmall(tr("导入 zip")) { importLauncher.launch("application/zip") }
+    }
+    feedback?.let { (ok, msg) ->
+        Text(
+            text = msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+    }
     if (state.skillInfos.isEmpty()) {
         Text(
             text = tr("暂无技能（在工作区创建 SKILL.md 后由内核发现）。"),
@@ -546,9 +735,253 @@ fun SkillsSection(vm: ChatViewModel) {
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
+            // 动作行：只有 workspace / global 两层是用户可写的，内置与兼容层不给开关
+            val editable = skill.scope == "workspace" || skill.scope == "global"
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                if (editable) {
+                    SavePillSmall(if (skill.enabled) tr("停用") else tr("启用")) {
+                        scope.launch {
+                            val api = vm.api ?: return@launch
+                            when (val r = api.setSkillEnabled(skill.slug, skill.scope, !skill.enabled)) {
+                                is KernelApi.ApiResult.Ok -> {
+                                    vm.loadKernelExtras()
+                                    feedback = true to trf(
+                                        "技能 {0} 已{1}",
+                                        skill.slug,
+                                        if (skill.enabled) tr("停用") else tr("启用"),
+                                    )
+                                }
+                                is KernelApi.ApiResult.Err -> feedback = false to r.message
+                            }
+                        }
+                    }
+                    SavePillSmall(tr("编辑")) {
+                        editorTarget = skill
+                        editorOpen = true
+                    }
+                }
+                SavePillSmall(tr("导出")) {
+                    scope.launch {
+                        val api = vm.api ?: return@launch
+                        when (val r = api.exportSkill(skill.slug)) {
+                            is KernelApi.ApiResult.Ok -> {
+                                val tmp = java.io.File(context.cacheDir, "${skill.slug}.zip")
+                                val written = withContext(Dispatchers.IO) {
+                                    runCatching { tmp.writeBytes(r.value) }.isSuccess
+                                }
+                                val saved = if (written) {
+                                    withContext(Dispatchers.IO) { EnvKit.exportFileToDownloads(context, tmp) }
+                                } else {
+                                    null
+                                }
+                                tmp.delete()
+                                feedback = if (saved != null) {
+                                    true to trf("已导出到 {0}", saved.absolutePath)
+                                } else {
+                                    false to tr("导出失败")
+                                }
+                            }
+                            is KernelApi.ApiResult.Err -> feedback = false to r.message
+                        }
+                    }
+                }
+                if (editable) {
+                    SavePillSmall(tr("删除")) { pendingDelete = skill }
+                }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
+
+    // 删除是破坏性操作：必须二次确认
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(tr("删除技能")) },
+            text = { Text(trf("确定删除技能「{0}」？该技能目录会被移除，无法撤销。", target.slug)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch {
+                        val api = vm.api ?: return@launch
+                        when (
+                            val r = api.deleteSkill(target.slug, target.scope.ifBlank { "workspace" })
+                        ) {
+                            is KernelApi.ApiResult.Ok -> {
+                                vm.loadKernelExtras()
+                                feedback = true to tr("技能已删除")
+                            }
+                            is KernelApi.ApiResult.Err -> feedback = false to r.message
+                        }
+                    }
+                }) { Text(tr("删除")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(tr("取消")) }
+            },
+        )
+    }
+
+    if (editorOpen) {
+        SkillEditorDialog(
+            original = editorTarget,
+            onDismiss = { editorOpen = false },
+            onSave = { id, scopeSel, display, desc, triggers, body ->
+                editorOpen = false
+                scope.launch {
+                    val api = vm.api ?: return@launch
+                    when (
+                        val r = api.saveSkill(
+                            name = id,
+                            scope = scopeSel,
+                            displayName = display,
+                            description = desc,
+                            triggers = triggers,
+                            body = body,
+                        )
+                    ) {
+                        is KernelApi.ApiResult.Ok -> {
+                            vm.loadKernelExtras()
+                            feedback = true to trf("技能 {0} 已保存", id)
+                        }
+                        is KernelApi.ApiResult.Err -> feedback = false to r.message
+                    }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * 技能编辑对话框：新增或修改一个技能的元数据与正文。
+ *
+ * 编辑时**必须把原正文原样带回**：内核的 POST /api/skills 是整体写回，
+ * body 传空等于把 SKILL.md 清空 —— 技能会「保存成功但内容没了」。
+ */
+@Composable
+private fun SkillEditorDialog(
+    original: SkillInfo?,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        scope: String,
+        displayName: String,
+        description: String,
+        triggers: List<String>,
+        body: String,
+    ) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(original?.slug.orEmpty()) }
+    var display by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
+    var desc by rememberSaveable { mutableStateOf(original?.description.orEmpty()) }
+    var triggers by rememberSaveable { mutableStateOf(original?.triggers?.joinToString(", ").orEmpty()) }
+    // 正文不进 rememberSaveable：SKILL.md 可能很长，塞进 Bundle 有 TransactionTooLarge 风险
+    var body by remember { mutableStateOf(original?.body.orEmpty()) }
+    var scopeSel by rememberSaveable {
+        mutableStateOf(if (original?.scope == "global") "global" else "workspace")
+    }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (original == null) tr("新增技能") else tr("编辑技能")) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.trim() },
+                    label = { Text(tr("技能 ID（英文/短横线）")) },
+                    singleLine = true,
+                    enabled = original == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("workspace" to tr("工作区"), "global" to tr("全局")).forEach { (id, label) ->
+                        val selected = scopeSel == id
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) Clay else MaterialTheme.colorScheme.surfaceVariant)
+                                .noRippleClickable { scopeSel = id }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = display,
+                    onValueChange = { display = it },
+                    label = { Text(tr("显示名（可选）")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text(tr("描述（可选）")) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = triggers,
+                    onValueChange = { triggers = it },
+                    label = { Text(tr("触发词（逗号分隔）")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text(tr("正文（SKILL.md）")) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                err?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val id = name.trim()
+                if (id.isEmpty()) {
+                    err = tr("技能 ID 不能为空")
+                    return@TextButton
+                }
+                onSave(
+                    id,
+                    scopeSel,
+                    display.trim(),
+                    desc.trim(),
+                    triggers.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                    body,
+                )
+            }) { Text(tr("保存")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("取消")) }
+        },
+    )
 }
 
 // 内置插件
@@ -577,12 +1010,6 @@ fun BuiltinPluginsSection(vm: ChatViewModel) {
     )
 
     SettingsLabel(tr("内置插件"))
-    Text(
-        text = tr("开启后可在对话中用 @id 触发，或由内核在相关任务里自动启用。"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 6.dp),
-    )
     if (state.builtinPluginInfos.isEmpty()) {
         Text(
             text = tr("未读到列表（内核未连接或旧版内核不支持该端点）。"),
@@ -762,7 +1189,7 @@ fun McpPluginsSection(vm: ChatViewModel) {
 
     SettingsLabel(tr("MCP 服务"))
     Text(
-        text = tr("外部 MCP 服务：stdio 填启动命令，远程填 Streamable HTTP 端点。启用后其工具会以「插件名.工具名」出现在对话里。"),
+        text = tr("支持 stdio 命令与 HTTP 端点"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp),

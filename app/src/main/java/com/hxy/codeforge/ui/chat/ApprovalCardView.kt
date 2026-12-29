@@ -138,20 +138,15 @@ fun ApprovalCardView(
                             )
                             .padding(8.dp),
                     ) {
-                        diff.lines().take(80).forEach { line ->
-                            val color = when {
-                                line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF3E9B4F)
-                                line.startsWith("-") && !line.startsWith("---") -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                        DiffContract.diffRows(diff).rows.take(80).forEach { row ->
                             Text(
-                                text = line.ifEmpty { " " },
+                                text = row.line.ifEmpty { " " },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.5.sp,
                                     lineHeight = 17.sp,
                                 ),
-                                color = color,
+                                color = diffLineColor(row.kind),
                                 softWrap = false,
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                             )

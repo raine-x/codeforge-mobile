@@ -1,5 +1,7 @@
 package com.hxy.codeforge.model
 
+import kotlin.math.roundToInt
+
 /** 消息角色；Notice 为客户端合成的流程提示行（重试/压缩/回滚等）。 */
 enum class MsgRole { User, Assistant, Notice }
 
@@ -55,6 +57,8 @@ data class SessionItem(
     val pinnedAt: Long = 0L,
     /** 所属项目分组置顶时间戳（Unix 毫秒，0 表示未置顶）。 */
     val workspacePinnedAt: Long = 0L,
+    /** 会话级绑定的模型 id（空串 = 跟随全局默认模型）。 */
+    val modelId: String = "",
 ) {
     val pinned: Boolean get() = pinnedAt > 0L
 }
@@ -101,6 +105,36 @@ data class SubagentTask(
     val summary: String = "",
 )
 
+/** 上下文占用展示级别（只由内核下发的 percent 与 over_budget 判定）。 */
+enum class ContextSeverity { Normal, Warn, Danger }
+
+/**
+ * 上下文占用展示层换算：直接用内核 `context` 帧下发的 percent，
+ * 不再拿本地 used/window 换算（口径归服务端，避免与内核漂移）。
+ */
+internal fun contextDisplayFraction(percent: Float?): Float {
+    if (percent == null || percent.isNaN() || percent <= 0f) return 0f
+    return (percent / 100f).coerceIn(0f, 1f)
+}
+
+/** 展示用百分比取整；缺失/非法按 0，超 100% 照实显示（条宽另外封顶）。 */
+internal fun contextDisplayPercent(percent: Float?): Int {
+    if (percent == null || percent.isNaN() || percent <= 0f) return 0
+    return percent.roundToInt()
+}
+
+/** 颜色阈值与网页端一致：>= 70% 警告，>= 90% 或越过压缩线危险。 */
+internal fun contextSeverity(percent: Float?, overBudget: Boolean = false): ContextSeverity {
+    if (percent == null || percent.isNaN()) {
+        return if (overBudget) ContextSeverity.Danger else ContextSeverity.Normal
+    }
+    return when {
+        overBudget || percent >= 90f -> ContextSeverity.Danger
+        percent >= 70f -> ContextSeverity.Warn
+        else -> ContextSeverity.Normal
+    }
+}
+
 data class ContextUsage(
     val used: Long,
     val budget: Long,
@@ -111,12 +145,14 @@ data class ContextUsage(
     val window: Long = 0,
     val compressed: Boolean = false,
 ) {
-    /** 优先按模型真实窗口算展示占比，无窗口时回落内核预算百分比。 */
-    val displayFraction: Float
-        get() = when {
-            window > 0 && used > 0 -> (used.toFloat() / window).coerceIn(0f, 1f)
-            else -> (percent / 100f).coerceIn(0f, 1f)
-        }
+    /** 环宽/条宽占比：直接用内核 percent，展示层封顶 0..1。 */
+    val displayFraction: Float get() = contextDisplayFraction(percent)
+
+    /** 展示层取整后的百分比（超 100% 照实显示）。 */
+    val displayPercent: Int get() = contextDisplayPercent(percent)
+
+    /** 展示层颜色级别。 */
+    val severity: ContextSeverity get() = contextSeverity(percent, overBudget)
 }
 
 data class KernelConfigSummary(
@@ -212,6 +248,12 @@ data class SkillInfo(
     val description: String = "",
     val triggers: List<String> = emptyList(),
     val enabled: Boolean = true,
+    /** 技能所属层级（workspace / global / compat / builtin）；只有 workspace 与 global 可改可删。 */
+    val scope: String = "",
+    /** 技能目录绝对路径（内核下发）。 */
+    val path: String = "",
+    /** SKILL.md 正文（不含 frontmatter）。编辑保存时必须原样带回，否则会把技能内容清空。 */
+    val body: String = "",
 )
 
 data class BuiltinPluginInfo(

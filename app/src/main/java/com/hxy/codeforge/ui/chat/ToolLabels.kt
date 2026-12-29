@@ -33,10 +33,51 @@ fun toolLabel(name: String?, input: String?): String {
         "read_file" -> if (named.isNotEmpty()) trf("读取了文件 {0}", named) else tr("读取了文件")
         "list_dir" -> tr("查看项目")
         "search_files" -> tr("搜索项目")
+        "find_files" -> tr("按名称查找文件")
         "write_file" -> if (named.isNotEmpty()) trf("创建 {0}", named) else tr("创建了文件")
         "edit_file" -> if (named.isNotEmpty()) trf("编辑 {0}", named) else tr("编辑了文件")
         "delete_file" -> if (named.isNotEmpty()) trf("删除了文件 {0}", named) else tr("删除了文件")
         "run_command", "run" -> if (shown.isNotEmpty()) trf("运行 {0}", shown) else tr("运行了命令")
+
+        // 后台任务三件套：与网页端同一张表（跨端契约 display-parity.json）
+        "run_background" -> {
+            val cmd = jsonString(body, "command").orEmpty().trim()
+            val sliced = if (cmd.length > 80) cmd.take(80) + "…" else cmd
+            if (sliced.isNotEmpty()) tr("在后台启动") + " $sliced" else tr("在后台启动任务")
+        }
+
+        "list_background" -> tr("查看后台任务列表")
+
+        "kill_background" -> {
+            val id = jsonString(body, "id").orEmpty().trim()
+            if (id.isNotEmpty()) tr("取消了后台任务") + " $id" else tr("取消了后台任务")
+        }
+
+        // 读回被外置的工具输出：卡片上直接带出 id 与行区间，
+        // 用户能对上「哪次大输出被读了第几行」，而不只是一句「读了东西」。
+        "tool_result_read" -> {
+            val id = jsonString(body, "id").orEmpty()
+            val startLine = jsonNumber(body, "start_line")
+            val endLine = jsonNumber(body, "end_line")
+            var label = tr("读取外置输出")
+            if (id.isNotEmpty()) label += " $id"
+            if (startLine > 0) {
+                label += " " + if (endLine > 0) {
+                    trf("第 {0}–{1} 行", startLine, endLine)
+                } else {
+                    trf("第 {0} 行", startLine)
+                }
+            }
+            label
+        }
+
+        // 技能包里的参考文档：技能名与路径一起给出，用户才知道读到的是哪份材料
+        "skill_read_resource" -> {
+            val skill = jsonString(body, "skill").orEmpty()
+            val path = jsonString(body, "path").orEmpty()
+            val target = listOf(skill, path).filter { it.isNotEmpty() }.joinToString(" / ")
+            if (target.isNotEmpty()) tr("读取技能参考文档") + " $target" else tr("读取技能参考文档")
+        }
         "read" -> if (named.isNotEmpty()) trf("读取了文件 {0}", named) else tr("读取了文件")
         "write" -> if (named.isNotEmpty()) trf("创建 {0}", named) else tr("创建了文件")
         "edit_image" -> {
@@ -56,9 +97,14 @@ fun toolLabel(name: String?, input: String?): String {
                 "rotate" -> tr("旋转图片")
                 "blur" -> tr("模糊处理")
                 "mosaic" -> tr("打码处理")
-                else -> tr("精修图片")
+                else -> null
             }
-            if (named.isNotEmpty()) "$action $named" else action
+            if (action != null) {
+                if (named.isNotEmpty()) "$action $named" else action
+            } else {
+                // op 缺失时沿用插件名口径（与网页端一致）：只说「精修图片」用户并不知道是哪个插件
+                if (named.isNotEmpty()) trf("使用插件 图片编辑：{0}", named) else tr("使用插件 图片编辑")
+            }
         }
         "save_memory" -> tr("保存了记忆")
         "todo_write" -> tr("更新了任务清单")
@@ -349,32 +395,65 @@ private fun firstArrayString(json: String, key: String): String? {
     return m.groupValues[1]
 }
 
-/** 数 `"key": [ … ]` 的元素个数（只用于「委派了 N 个子智能体」）。 */
+/**
+ * 数 `"key": [ … ]` 的元素个数（只用于「委派了 N 个子智能体」）。
+ *
+ * 与网页端同一口径：数组里是对象、字符串还是数字都各算一项 ——
+ * 此前这里只认对象与字符串，`tasks: [1,2,3]` 会被数成 0。
+ */
 private fun countArrayItems(json: String, key: String): Int {
-    val start = Regex(""""$key"\s*:\s*\[""").find(json) ?: return 0
+    val start = Regex("""\"$key\"\s*:\s*\[""").find(json) ?: return 0
     var depth = 0
     var count = 0
-    var seenAny = false
     var i = start.range.last
     while (i < json.length) {
-        when (json[i]) {
-            '[' -> depth++
-            ']' -> {
-                depth--
-                if (depth == 0) return if (seenAny) count + 1 else 0
+        val c = json[i]
+        when {
+            // 字符串字面量：内部可能有 [ { , ，必须整段跳过
+            c == '"' -> {
+                if (depth == 1) count++
+                var j = i + 1
+                while (j < json.length) {
+                    if (json[j] == '\\') { j += 2; continue }
+                    if (json[j] == '"') break
+                    j++
+                }
+                i = j + 1
+                continue
             }
 
-            '{' -> if (depth == 1) { count++; seenAny = true }
-            '"' -> if (depth == 1) {
-                // 顶层字符串元素也算一项
-                val end = json.indexOf('"', i + 1)
-                if (end > i) { count++; seenAny = true; i = end }
+            // 对象 / 数组：进入嵌套结构时它本身就是一个元素
+            c == '{' || c == '[' -> {
+                if (depth == 1) count++
+                depth++
+                i++
+                continue
+            }
+
+            c == '}' || c == ']' -> {
+                depth--
+                if (depth == 0) return count
+                i++
+                continue
+            }
+
+            c == ',' || c.isWhitespace() -> { i++; continue }
+
+            // 数字 / true / false / null
+            else -> {
+                if (depth == 1) count++
+                var j = i
+                while (j < json.length && !json[j].isWhitespace() &&
+                    json[j] != ',' && json[j] != ']' && json[j] != '}'
+                ) j++
+                i = j
+                continue
             }
         }
-        i++
     }
-    return if (seenAny) count else 0
+    return count
 }
+
 
 /** 取 `"key": 12` 里的数字。 */
 private fun jsonNumber(json: String, key: String): Int {

@@ -855,6 +855,13 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             return
         }
         when (event) {
+            // 被打断 / 被新任务取代的那一轮收尾：**只交耗时，不动运行态** ——
+            // 内核随后会发 idle 清掉新任务的忙状态，这里若当结束处理会误杀正在跑的新一轮。
+            is CoreEvent.WorkDone -> Unit
+
+            // 本轮用户输入已入内核历史：界面在发送时已画乐观气泡，这里再画一次会重复。
+            is CoreEvent.UserInput -> Unit
+
             is CoreEvent.Ready -> {
                 if (event.workspace.isNotBlank()) {
                     kernelWorkspace = event.workspace

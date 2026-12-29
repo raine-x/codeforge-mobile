@@ -118,6 +118,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.hxy.codeforge.core.KernelApi
 import com.hxy.codeforge.model.ActionPanelState
+import com.hxy.codeforge.model.ContextSeverity
 import com.hxy.codeforge.model.ContextUsage
 import com.hxy.codeforge.model.PermissionMode
 import com.hxy.codeforge.ui.common.Glyph
@@ -513,8 +514,8 @@ fun Composer(
     // 外观（黑/白/透明 + 背景亮度反色 + 手动文字色）与上下文细线的进度
     val palette = rememberComposerColors()
     val ringProgress by animateFloatAsState(
-        // displayFraction：有模型真实窗口（ctx_in）时按窗口算，否则退回内核预算 ——
-        // 1M 的模型不该在 12 万时就画出 90% 的环
+        // 直接用内核 context 帧下发的 percent（条宽封顶 100%），
+        // 不在壳侧按 token 数换算，避免与内核口径漂移
         targetValue = contextUsage?.displayFraction ?: 0f,
         animationSpec = tween(600),
         label = "context-ring",
@@ -540,18 +541,18 @@ fun Composer(
                 MentionCandidate(
                     token = "phone",
                     title = tr("手机操控"),
-                    description = if (phoneRunning) tr("MCP · 已接入 Agent 工具链") else tr("手机操控 · 请在设置中启用"),
+                    description = if (phoneRunning) tr("已启用") else tr("请在设置中启用"),
                     kind = tr("插件"),
                 ),
             )
             seenTokens.add("phone")
             val trafficDesc = when {
                 trafficState.running && trafficState.continuousAiWatch ->
-                    trf("持续监测中 · {0} 条流 · {1} 异常（自动增量分析）", trafficState.totalFlows, trafficState.totalAnomalies)
+                    trf("持续监测 · {0} 流 · {1} 异常", trafficState.totalFlows, trafficState.totalAnomalies)
                 trafficState.running ->
-                    trf("运行中 · {0} 条流 · {1} 异常（实时抓包/持续监测）", trafficState.totalFlows, trafficState.totalAnomalies)
+                    trf("运行中 · {0} 流 · {1} 异常", trafficState.totalFlows, trafficState.totalAnomalies)
                 else ->
-                    trf("历史 {0} 条流 · 自动申请 VPN 添加应用并抓包", trafficState.totalFlows)
+                    trf("历史 {0} 条流", trafficState.totalFlows)
             }
             add(
                 MentionCandidate(
@@ -1165,7 +1166,7 @@ private fun StopVoiceButton(
         modifier = Modifier
             .size(40.dp)
             .background(voiceBg, CircleShape)
-            .semantics { contentDescription = tr("语音输入；长按一秒打断当前任务") }
+            .semantics { contentDescription = tr("语音输入") }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -1678,7 +1679,11 @@ private fun Modifier.contextRing(usage: ContextUsage?, progress: Float): Modifie
             val radius = (28.dp.toPx() - inset).coerceAtLeast(0f)
             val topLeftPx = Offset(inset, inset)
             val sizePx = Size(cardW, cardH)
-            val color = if (usage.overBudget || progress >= 0.9f) Color(0xFFD25757) else Clay
+            val color = when (usage.severity) {
+                ContextSeverity.Danger -> Color(0xFFD25757)
+                ContextSeverity.Warn -> Color(0xFFD97706)
+                ContextSeverity.Normal -> Clay
+            }
             drawRoundRect(
                 color = color.copy(alpha = 0.14f),
                 topLeft = topLeftPx,
