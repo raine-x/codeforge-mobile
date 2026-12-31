@@ -245,12 +245,14 @@ class CloudVoiceEngine(private val context: Context) {
         try {
             val key = normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value)
             if (key.isBlank()) {
+                SttRuntimeDiag.recordError("未命中本地短语，且未配置云端语音 API Key（设置 → 语音输入）")
                 emitError("未命中本地短语，且未配置云端语音 API Key（设置 → 语音输入）")
                 return
             }
             val endpoint = buildCloudSttTranscriptionUrl(AppSettings.sttCloudBaseUrl.value)
             val model = AppSettings.sttCloudModel.value.trim()
                 .ifBlank { AppSettings.STT_CLOUD_DEFAULT_MODEL }
+            SttRuntimeDiag.recordAttempt(endpoint, key)
 
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -268,25 +270,36 @@ class CloudVoiceEngine(private val context: Context) {
                 if (!response.isSuccessful) {
                     val detail = raw.replace(Regex("\\s+"), " ").trim().take(100)
                     val message = when (response.code) {
-                        401, 403 -> "云端转写鉴权失败（HTTP ${response.code}）：请到「设置 → 语音输入」核对 API Key 与「服务地址」是否同一家（默认硅基流动 https://api.siliconflow.cn/v1，需硅基流动的 Key，填聊天模型的 Key 会失败）" +
-                            if (detail.isNotEmpty()) "。服务端：$detail" else ""
+                        401, 403 -> buildString {
+                            append("云端转写鉴权失败（HTTP ${response.code}）：服务端判定当前 API Key 无效或与地址不匹配。")
+                            append("本次请求：$endpoint；Key 尾号 ")
+                            append(if (key.length >= 4) key.takeLast(4) else "****")
+                            append("（共 ${key.length} 位）；模型 $model。")
+                            append("请到「设置 → 语音输入」核对 Key 与「服务地址」是否同一家（默认硅基流动 https://api.siliconflow.cn/v1 需该平台创建的 Key）")
+                            if (detail.isNotEmpty()) append("。服务端：$detail")
+                        }
                         else -> "云端转写失败：HTTP ${response.code} ${raw.take(160)}"
                     }
+                    SttRuntimeDiag.recordError(message)
                     emitError(message)
                     return
                 }
                 val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")
                 val cleaned = if (AppSettings.sttCloudClean.value) cleanText(text) else text.trim()
                 if (cleaned.isBlank()) {
+                    SttRuntimeDiag.recordError("云端转写失败：返回内容里没有文字")
                     emitError("云端转写失败：返回内容里没有文字")
                 } else {
                     // 自学：云端确认过的短语若通过门禁，顺手把这次音频存成本地模板，下次零上传命中
+                    SttRuntimeDiag.recordSuccess()
                     LocalPhraseKws.maybeLearn(cleaned, pcm)
                     main.post { onFinal?.invoke(cleaned) }
                 }
             }
         } catch (e: Exception) {
-            emitError("云端转写失败：${e.message ?: e.javaClass.simpleName}")
+            val msg = "云端转写失败：${e.message ?: e.javaClass.simpleName}"
+            SttRuntimeDiag.recordError(msg)
+            emitError(msg)
         } finally {
             file.delete()
         }
@@ -369,13 +382,47 @@ class CloudVoiceEngine(private val context: Context) {
     }
 }
 
+/**
+ * 云端转写运行态摘要（进程级）：供「设置 → 关于与更新 → 诊断」展示最近一次请求/成功/失败，
+ * 便于核对实际发出去的 endpoint 与 Key 尾号（401 时可自证是不是这把 Key）。
+ */
+object SttRuntimeDiag {
+    @Volatile var lastEndpoint: String = ""
+    @Volatile var lastKeyTail: String = ""
+    @Volatile var lastSuccessAtMs: Long = 0L
+    @Volatile var lastError: String = ""
+    @Volatile var lastErrorAtMs: Long = 0L
+
+    internal fun recordAttempt(endpoint: String, key: String) {
+        lastEndpoint = endpoint
+        lastKeyTail = if (key.length >= 4) "尾号 " + key.takeLast(4) + "（共 " + key.length + " 位）" else "****"
+    }
+
+    internal fun recordError(message: String) {
+        lastError = message
+        lastErrorAtMs = System.currentTimeMillis()
+    }
+
+    internal fun recordSuccess() {
+        lastSuccessAtMs = System.currentTimeMillis()
+        lastError = ""
+    }
+}
+
 /** 清理 API Key 前后空白及误粘贴的 `Bearer ` 前缀。 */
 internal fun normalizeCloudSttApiKey(raw: String): String {
-    val trimmed = raw.trim()
-    return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
-        trimmed.substring(7).trim()
-    } else {
-        trimmed
+    var s = raw.trim()
+    if (s.startsWith("Bearer ", ignoreCase = true)) s = s.substring(7).trim()
+    // 去掉复制粘贴常带入的零宽/格式/控制字符、引号与所有空白：这些肉眼看不见的字符会让
+    // 看起来完全正确的 Key 被服务端判为无效（Token is invalid）
+    return buildString(s.length) {
+        for (ch in s) {
+            if (ch.isWhitespace()) continue
+            val type = Character.getType(ch)
+            if (type == Character.FORMAT.toInt() || type == Character.CONTROL.toInt()) continue
+            if (ch == '"' || ch == '\'' || ch == '“' || ch == '”' || ch == '‘' || ch == '’') continue
+            append(ch)
+        }
     }
 }
 

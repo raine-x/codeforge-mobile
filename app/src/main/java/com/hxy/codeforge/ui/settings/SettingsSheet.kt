@@ -375,7 +375,7 @@ fun SettingsSheet(
                             "netinspect" -> NetInspectSection(vm, onDismissSettings = onDismiss)
                             "kernel" -> KernelSettingsSection(vm)
                             "voice" -> VoiceSection(context)
-                            "diag" -> DiagnosticsSection()
+                            "diag" -> DiagnosticsSection(vm)
                         }
                     }
                 }
@@ -1012,14 +1012,14 @@ private fun VoiceSection(context: Context) {
 }
 
 @Composable
-private fun DiagnosticsSection() {
+private fun DiagnosticsSection(vm: ChatViewModel) {
     SectionTitle(tr("诊断"))
-    DiagnosticsRow()
+    DiagnosticsRow(vm)
 }
 
 /** 诊断面板：查看、复制与导出崩溃现场及运行日志。 */
 @Composable
-private fun DiagnosticsRow() {
+private fun DiagnosticsRow(vm: ChatViewModel) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
@@ -1035,9 +1035,11 @@ private fun DiagnosticsRow() {
             ?.joinToString("\n\n").orEmpty()
         val env = java.io.File(dir, "env.log").takeIf { it.exists() }?.readText()?.takeLast(1500).orEmpty()
         return buildString {
+            // 先放完整运行态快照（设备 / 内核 / 设置 / 语音 / 手机操控 / 日志清单），再附日志
+            append(buildDiagnosticsReport(context, vm.state.value)).append('\n')
             if (crashes.isNotBlank()) append(trf("【崩溃记录】\n{0}\n\n", crashes))
             if (env.isNotBlank()) append(trf("【环境日志】\n{0}\n\n", env))
-            if (isEmpty()) append(tr("暂无日志（无崩溃记录、环境未跑过流水线）"))
+            if (crashes.isBlank() && env.isBlank()) append(tr("暂无崩溃与环境日志（env.log 为空）"))
         }
     }
 
@@ -1049,7 +1051,7 @@ private fun DiagnosticsRow() {
      */
     fun exportLogs(): String {
         val dir = java.io.File(context.filesDir, "logs")
-        val sb = StringBuilder()
+        val sb = StringBuilder().append(buildDiagnosticsReport(context, vm.state.value)).append("\n\n")
         dir.listFiles { f -> f.name.startsWith("crash-") }
             ?.sortedByDescending { it.name }
             ?.forEach { sb.append("===== ${it.name} =====\n").append(it.readText()).append("\n\n") }
@@ -1105,7 +1107,7 @@ private fun DiagnosticsRow() {
      * 分享结束后系统回收 cache，不占用户空间。
      */
     fun shareLogs() {
-        val text = StringBuilder()
+        val text = StringBuilder().append(buildDiagnosticsReport(context, vm.state.value)).append("\n\n")
         val dir = java.io.File(context.filesDir, "logs")
         dir.listFiles { f -> f.name.startsWith("crash-") }
             ?.sortedByDescending { it.name }
@@ -1157,7 +1159,7 @@ private fun DiagnosticsRow() {
     Column(modifier = Modifier.padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = tr("崩溃与环境日志"),
+                text = tr("诊断信息与日志"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),

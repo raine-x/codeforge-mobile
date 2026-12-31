@@ -18,6 +18,14 @@ class CloudVoiceConfigTest {
     }
 
     @Test
+    fun `strips zero width and quote artifacts from api key`() {
+        assertEquals("sk-abc123", normalizeCloudSttApiKey("\u200Bsk-abc\u200B123\uFEFF"))
+        assertEquals("sk-quoted", normalizeCloudSttApiKey("  \"sk-quoted\"  "))
+        assertEquals("sk-x", normalizeCloudSttApiKey("Bearer \u200Bsk-x"))
+        assertEquals("sk-inner", normalizeCloudSttApiKey("sk- in ner"))
+    }
+
+    @Test
     fun `normalizes transcription endpoint without duplicate path`() {
         assertEquals(
             "${AppSettings.STT_CLOUD_DEFAULT_BASE_URL}/audio/transcriptions",
