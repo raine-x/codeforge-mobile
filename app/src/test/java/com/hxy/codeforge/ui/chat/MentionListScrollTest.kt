@@ -3,6 +3,7 @@ package com.hxy.codeforge.ui.chat
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +19,29 @@ class MentionListScrollTest {
             assertEquals("@phone " + suffix, result.text)
             assertEquals(TextRange(7), result.selection)
         }
+    }
+
+    @Test
+    fun `mention 查询解析支持文字后触发与全角符号`() {
+        assertEquals("", extractMentionQuery("@", 1))
+        assertEquals("ph", extractMentionQuery("hi @ph", 6))
+        // 中文行文不敲空格：文字后直接 @ 也要触发
+        assertEquals("微", extractMentionQuery("帮我@微", 4))
+        // 全角 ＠（中文输入法常见）
+        assertEquals("微信", extractMentionQuery("帮我＠微信", 5))
+        // 触发符后已出现空白（已结束提及）或没有触发符 → null
+        assertNull(extractMentionQuery("@phone 你好", 9))
+        assertNull(extractMentionQuery("no at here", 10))
+        // 光标位于文本中间时只看光标前文本
+        assertEquals("ph", extractMentionQuery("@phone 发", 3))
+    }
+
+    @Test
+    fun `completeMention 支持文字后直接触发与全角触发符`() {
+        val afterText = completeMention(TextFieldValue("帮我@微", TextRange(4)), "wechat")
+        assertEquals("帮我 @wechat ", afterText.text)
+        val fullWidth = completeMention(TextFieldValue("＠ph", TextRange(3)), "phone")
+        assertEquals("@phone ", fullWidth.text)
     }
 
     private val composer: File = File("src/main/java/com/hxy/codeforge/ui/chat/Composer.kt")

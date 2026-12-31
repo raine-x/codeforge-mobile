@@ -178,6 +178,8 @@ fun Composer(
     // @ 动态补全与「+ → Skills 和技能」的数据源（技能、内置插件、MCP 插件；
     // 空列表时只剩附件与文件入口，不再回退写死的 plan/goal/vuln/reverse）
     skills: List<Pair<String, String>> = emptyList(),
+    /** 技能 slug → 显示名（@ 补全标题与中文检索用；缺省回退 slug）。 */
+    skillTitles: Map<String, String> = emptyMap(),
     builtinPlugins: List<Triple<String, String, Boolean>> = emptyList(),
     mcpPlugins: List<KernelApi.McpPluginInfo> = emptyList(),
     // @plan 等触发后内核算出的计划书面板（null = 不显示）
@@ -533,7 +535,7 @@ fun Composer(
     // 不再写死 plan/goal/vuln/reverse —— 那四个只是内置插件里最常见的几个，
     // 拿它当全量候选会让「装了的技能补不出来」看起来像补全坏了。
     val trafficState by NetTrafficStore.state.collectAsStateWithLifecycle()
-    val mentionCandidates = remember(skills, builtinPlugins, mcpPlugins, trafficState.running, trafficState.continuousAiWatch, trafficState.totalFlows, trafficState.totalAnomalies, AppSettings.language.value) {
+    val mentionCandidates = remember(skills, skillTitles, builtinPlugins, mcpPlugins, trafficState.running, trafficState.continuousAiWatch, trafficState.totalFlows, trafficState.totalAnomalies, AppSettings.language.value) {
         buildList {
             val seenTokens = HashSet<String>()
             val phoneRunning = mcpPlugins.any { it.id.equals("phone", ignoreCase = true) && it.running }
@@ -566,7 +568,9 @@ fun Composer(
             skills.forEach { (slug, desc) ->
                 val token = slug.removePrefix("@")
                 if (token.isNotBlank() && seenTokens.add(token.lowercase())) {
-                    add(MentionCandidate(token, token, desc, tr("技能")))
+                    // 标题用显示名（用户输入中文也能按标题/描述搜到技能），缺省回退 slug
+                    val title = skillTitles[slug]?.trim()?.ifBlank { token } ?: token
+                    add(MentionCandidate(token, title, desc, tr("技能")))
                 }
             }
             builtinPlugins.forEach { (id, name, enabled) ->
@@ -593,20 +597,32 @@ fun Composer(
         }
     }
     val cursor = fieldValue.selection.min
-    val tailToken = input.take(cursor).takeLastWhile { !it.isWhitespace() }
-    val mentionQuery = if (tailToken.startsWith("@")) tailToken.drop(1) else null
+    val mentionQuery = extractMentionQuery(input, cursor)
     val mentionMatches = if (mentionQuery == null) {
         emptyList()
     } else {
-        mentionCandidates.filter { c ->
-            c.token != mentionQuery &&
-                (c.token.startsWith(mentionQuery, ignoreCase = true) ||
-                    c.title.contains(mentionQuery, ignoreCase = true))
-        }
-        // 不再截断成 4 条：候选来自技能 / 内置插件 / MCP 三个来源，
-        // 装多了几十条很正常，硬截断等于「后面那些根本补不出来」。
-        // 上限留一个兜底，防止极端情况下渲染几百行；列表本身可滚。
-        .take(50)
+        val q = mentionQuery
+        mentionCandidates
+            .filter { c ->
+                c.token != q && (
+                    c.token.startsWith(q, ignoreCase = true) ||
+                        c.title.contains(q, ignoreCase = true) ||
+                        c.description.contains(q, ignoreCase = true)
+                    )
+            }
+            // 排序：token 前缀命中优先，其次标题命中，最后描述命中；同组保持原有顺序
+            .sortedBy { c ->
+                when {
+                    q.isEmpty() -> 0
+                    c.token.startsWith(q, ignoreCase = true) -> 0
+                    c.title.contains(q, ignoreCase = true) -> 1
+                    else -> 2
+                }
+            }
+            // 不再截断成 4 条：候选来自技能 / 内置插件 / MCP 三个来源，
+            // 装多了几十条很正常，硬截断等于「后面那些根本补不出来」。
+            // 上限留一个兜底，防止极端情况下渲染几百行；列表本身可滚。
+            .take(50)
     }
 
     fun insertMention(token: String) {
@@ -1392,12 +1408,20 @@ private fun mentionHighlight(mentionColor: Color): VisualTransformation =
             append(raw)
             var i = 0
             while (i < raw.length) {
-                val at = raw.indexOf('@', i)
+                var at = -1
+                for (k in i until raw.length) {
+                    if (raw[k] == '@' || raw[k] == '＠') {
+                        at = k
+                        break
+                    }
+                }
                 if (at < 0) break
                 var end = at + 1
                 while (end < raw.length && !raw[end].isWhitespace()) end++
-                // @ 前面必须是行首或空白：别把邮箱、装饰符当成提及
-                val boundary = at == 0 || raw[at - 1].isWhitespace()
+                // 行首、空白后、中文等非 ASCII 字符后都算提及（中文行文常不敲空格）；
+                // ASCII 字母数字后的 @ 视为邮箱/装饰符，不染色
+                val prev = if (at == 0) null else raw[at - 1]
+                val boundary = prev == null || prev.isWhitespace() || prev.code > 0x7F
                 if (boundary && end > at + 1) {
                     addStyle(SpanStyle(color = mentionColor, fontWeight = FontWeight.Medium), at, end)
                 }
@@ -1407,13 +1431,31 @@ private fun mentionHighlight(mentionColor: Color): VisualTransformation =
         TransformedText(annotated, OffsetMapping.Identity)
     }
 
+/**
+ * 从光标前文本解析 @ 提及查询（纯函数）：
+ * - 触发符兼容半角 '@' 与全角 '＠'（中文输入法常见）；
+ * - 不要求 '@' 前有空格：中文行文里「帮我@微信」也能触发；
+ * - 光标前最后一个触发符之后出现空白 → 不再处于提及中（返回 null）。
+ */
+internal fun extractMentionQuery(text: String, cursor: Int): String? {
+    val end = cursor.coerceIn(0, text.length)
+    val before = text.substring(0, end)
+    val at = before.indexOfLast { it == '@' || it == '＠' }
+    if (at < 0) return null
+    val query = before.substring(at + 1)
+    if (query.any { it.isWhitespace() }) return null
+    return query
+}
+
 /** 一条 @ 候选：token 是插入的字符（不含 @），title/description 是展示用。 */
 internal fun completeMention(fieldValue: TextFieldValue, token: String): TextFieldValue {
     val input = fieldValue.text
     val cursor = fieldValue.selection.min
     val tailToken = input.take(cursor).takeLastWhile { !it.isWhitespace() }
-    val completing = tailToken.startsWith("@")
-    val prefix = input.take(if (completing) cursor - tailToken.length else cursor)
+    // 触发符兼容半角 @ 与全角 ＠；且允许「文字@查询」不空格触发（替换从 @ 开始）
+    val atIdx = tailToken.indexOfLast { it == '@' || it == '＠' }
+    val completing = atIdx >= 0
+    val prefix = input.take(if (completing) cursor - (tailToken.length - atIdx) else cursor)
     val afterSelection = input.drop(fieldValue.selection.max)
     val tokenEnd = afterSelection.takeWhile { !it.isWhitespace() }
     val suffix = if (completing && fieldValue.selection.collapsed && tokenEnd.isNotEmpty() &&
