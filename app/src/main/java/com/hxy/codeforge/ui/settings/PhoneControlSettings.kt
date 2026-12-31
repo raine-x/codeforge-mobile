@@ -773,6 +773,12 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
 
     // 6. 操作动画
     PhoneSectionTitle(tr("操作动画与执行回执"))
+    Text(
+        text = tr("悬浮球：按住说话（松手发送）· 单击暂停/继续 · 双击急停 · 拖到屏幕边缘缩小"),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
     CardSurface {
         Row(
             modifier = Modifier.fillMaxWidth(),

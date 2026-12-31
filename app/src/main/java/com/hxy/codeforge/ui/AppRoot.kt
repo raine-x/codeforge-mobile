@@ -85,7 +85,6 @@ import com.hxy.codeforge.ui.browser.BrowserController
 import com.hxy.codeforge.ui.browser.BrowserOverlay
 import com.hxy.codeforge.ui.browser.LocalBrowserController
 import com.hxy.codeforge.ui.common.Glyph
-import com.hxy.codeforge.ui.common.ToastHost
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.FlameMark
 import com.hxy.codeforge.ui.common.WindowMode
@@ -166,8 +165,6 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
     var sidebarPage by rememberSaveable { mutableStateOf("") }
     var showNewProject by rememberSaveable { mutableStateOf(false) }
     var pickedWorkspace by rememberSaveable { mutableStateOf("") }
-    // 本地一次性提示（如无法拉起系统浏览器）
-    var notice by remember { mutableStateOf<Banner?>(null) }
 
     // 内置浏览器控制器：消息流里的 HTML 块与链接卡通过它唤起全屏浏览器。
     // 用 CompositionLocal 往下传，是因为渲染树中间隔了好几层 Composable。
@@ -209,7 +206,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
             ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             appCtx.startActivity(intent)
         }.onFailure {
-            notice = Banner(tr("没有可用的浏览器"), isError = true)
+            viewModel.toast(tr("没有可用的浏览器"), isError = true)
         }
     }
 
@@ -381,25 +378,11 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                 onStart = viewModel::startTask,
                 onKill = viewModel::killTask,
                 onDismiss = { showTasks = false },
-                // 弹层盖住 ToastHost，错误必须在本层显示（P-024）。
+                // 错误同时在面板内显示一份（系统 Toast 由系统层展示，盖过弹层）。
                 // 只传 error 横幅：成功提示走列表本身，避免把「已启动」染成红色。
                 banner = state.banner?.takeIf { it.isError }?.text,
             )
         }
-
-        // 放在所有弹层之后：设置页里点保存，提示才不会被弹层盖住。
-        // 本地提示（如「已有空的新项目」）优先于 ViewModel 的 banner。
-        ToastHost(
-            banner = notice ?: state.banner,
-            onDismiss = {
-                notice = null
-                viewModel.dismissBanner()
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 150.dp)
-                .padding(horizontal = 32.dp),
-        )
 
         // 内置浏览器：整屏盖住所有内容，放在最外层。
         // 选中元素 → 登记到对话（元素序号由 ViewModel 分配）。
@@ -737,7 +720,7 @@ private fun CompactLayout(
                 onOpenFiles = onOpenWorkspaceFiles,
             )
             // 需要「重试」或「前往文件传输」操作的横幅用常驻横幅（按钮得点得到）；
-            // 保存成功、状态变更这类一次性反馈走 ToastHost 气泡。
+            // 其余一次性反馈已统一走系统 Toast（ChatViewModel init 收集器）。
             if (state.banner?.let { it.retryable || it.openFileTransfer } == true) {
                 BannerBar(
                     state.banner,
@@ -1033,7 +1016,7 @@ private fun TwoPaneLayout(
                 onOpenFiles = onOpenWorkspaceFiles,
             )
             // 需要「重试」或「前往文件传输」操作的横幅用常驻横幅（按钮得点得到）；
-            // 保存成功、状态变更这类一次性反馈走 ToastHost 气泡。
+            // 一次性反馈已统一走系统 Toast。
             if (state.banner?.let { it.retryable || it.openFileTransfer } == true) {
                 BannerBar(
                     state.banner,

@@ -179,6 +179,7 @@ internal fun buildPhoneAndFileTranslations(map: MutableMap<String, TrEntry>) {
     put(" · 待再成功", " · needs more successes", " · 再成功待ち", " · 재성공 대기")
     put("共 {0} 条，仅显示最近 12 条", "{0} total, showing latest 12", "全 {0} 件、最新 12 件を表示", "총 {0}개, 최근 12개만 표시")
     put("清空全部", "Clear all", "すべて消去", "모두 지우기")
+    put("悬浮球：按住说话（松手发送）· 单击暂停/继续 · 双击急停 · 拖到屏幕边缘缩小", "Floating ball: hold to talk (release to send) · tap to pause/resume · double-tap to stop · drag to screen edge to shrink", "フローティングボール：長押しで話す（離すと送信）· タップで一時停止/再開 · ダブルタップで停止 · 画面端にドラッグで縮小", "플로팅 볼: 길게 눌러 말하기(놓으면 전송) · 탭하여 일시정지/재개 · 두 번 탭하여 정지 · 화면 가장자리로 드래그하면 축소")
     put("路径", "Path", "パス", "경로")
     put("路径：{0}", "Path: {0}", "パス：{0}", "경로: {0}")
     put("踩", "Bad response", "低評価", "싫어요")

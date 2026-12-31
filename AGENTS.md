@@ -63,7 +63,7 @@ CodeForgeAPP/
 | 界面·精修 | `ui/imageeditor/` | `ImageGradeEngine`（零依赖纯 Kotlin Snapseed 级非破坏性调色内核：OKLab 控制点、划区蒙版、8 色 HSL、单调三次样条曲线、细节/暗角/滤镜/几何变换，纯 JVM 可单测）· `ImageEditorSheet`（全屏暗房交互编辑器，接入聊天全屏查看、文件管理与输入卡附件面板） |
 | 界面·会话 | `ui/sessions/` | `SessionPane`（项目分组/侧栏）· `ProjectPanel` · `McpSidebarPanel`（已安装/插件商店双 Tab 面板）· `PluginDetailSheet` · `SessionActionsSheet` |
 | 界面·设置 | `ui/settings/` | `AppSettings`（Compose 状态 + 加密 SharedPreferences）· `SettingsSheet`（6 大分类二级页：模型服务/通用与外观/能力与扩展/运行与内核/数据与文件/关于与更新）+ `SettingsModelSection` · `AboutUpdateSection`（Gitee 更新检查与诊断入口）· `PhoneControlSettings` + `PhoneControlDialogs` · `FileTransferSection` · `StorageSection` · `ModelEditorSection` · `KernelSettingsSection` · `EnvPackagesSection` |
-| 界面·通用 | `ui/common/` `ui/theme/` | `AppStrings` + `AppTranslations{Core,Chat,Settings,PhoneFiles}`（纯 Kotlin 四语词典与系统语言映射，`tr`/`trf`）· `Responsive`（三档判定）· `Glyphs`（图标库）· `NoRipple` · `DeviceRotation`（已停用的旧内容旋转遗留实现）· `StatusBarVisibility`（主窗+弹层状态栏显隐同步）· `ToastHost` · `Theme.kt`（暖色配色/字体/`AppBackground`） |
+| 界面·通用 | `ui/common/` `ui/theme/` | `AppStrings` + `AppTranslations{Core,Chat,Settings,PhoneFiles}`（纯 Kotlin 四语词典与系统语言映射，`tr`/`trf`）· `Responsive`（三档判定）· `Glyphs`（图标库）· `NoRipple` · `DeviceRotation`（已停用的旧内容旋转遗留实现）· `StatusBarVisibility`（主窗+弹层状态栏显隐同步）· `Theme.kt`（暖色配色/字体/`AppBackground`） |
 | 界面·提示词 | `ui/CapabilityPrompt.kt` | 注入给模型的「客户端渲染能力」说明与注入标记（P-042 / P-054） |
 | 协议 | `core/` | `CoreTransport`（`CoreEvent` + 接口）· `HttpCoreTransport`（HTTP+WS 自愈重连，帧交给 `CoreFrames`）· `CoreFrames`（一种帧一个解析器的注册表，纯 org.json，可纯 JVM 单测）· `AttachmentParsers` · `EnvProbe` |
 | 服务 | `core/` | `CoreService`（specialUse 前台服务：拉起 `.so`、PORT 握手、退避重启）· `AppUpdater`（Gitee Update Hub 清单探测、APK 下载校验与 `FileProvider` 安装）· `KernelApi`（REST 客户端，Cookie 同 WS）· `KernelConfig`（设置 ↔ local.yaml）· `ModelPresets`（国内外常见模型上下文规格预设与 ≥128K 默认兜底）· `EnvKit`（proot+Alpine、`$CELL` 单根、cfrun、软件包）· `StorageManager`（3 级分层目录审计、配额/过期自动清理、孤立工作区识别与安全删除）· `BuiltinSkills` · `PluginInstaller`（`.cfplugin` 校验与原子安装）· `PluginStoreClient`（远端插件商店索引拉取、SHA-256 下载校验与自定义源）· `PluginSkills`（多工作区技能同步）· `LiveTransport`（进程级 WS holder）· `ApprovalReceiver`（通知 action） |
@@ -313,7 +313,9 @@ proot 下 `apk add` 报「failed to write database」，但包实际可用。判
 纵向约束无限 → 高度测量塌陷，新旧页永久叠在一起。要么把滚动下沉到子页，要么只用 `animateContentSize`。
 
 ### P-024 · 系统 Toast 位置在 Android 16 不可控
-`setGravity` 被忽略、被手势条切。改用自绘浮层（Compose Box）；代价是盖不住弹层 —— 涉及弹层的操作要主动 `sheet = null`。
+`setGravity` 被忽略、被手势条切。曾改为自绘浮层（`ToastHost`）；后按用户要求**改回系统 Toast 并删除自绘组件**：
+`ChatViewModel` init 收集 `state.banner`，非 `retryable` / `openFileTransfer` 的提示直接 `Toast.makeText(...).show()` 后 `dismissBanner()`；
+`retryable` / `openFileTransfer` 的带按钮横幅仍由 `BannerBar` 常驻展示。新增应用内一次性提示继续走 `toast(...)` 或写 `state.banner` 即可，不要再自绘 toast。
 
 ### P-025 · 同一路径不同 method 语义完全不同
 `/api/plugins` 的 POST 是「添加」，启停走 **PATCH** 且字段是 `name` 不是 `id`。接端点前逐字核对 method + 字段名。
@@ -427,7 +429,7 @@ Gradle 走代理必须写 `systemProp.*` 到 `~/.gradle/gradle.properties`；发
 `ChatViewModel` 的 `banner` 同时承担「一次性提示」和「状态横幅」两种用途。`History` 分支原先置
 `banner = null`（想清掉重连类错误），但 history 会在本机动作后几十毫秒内到达（内核连上/会话确立即推），
 把刚弹出的「导入失败」「保存失败」一起抹掉 —— 实测导入坏包时错误提示 47ms 后消失，用户看到「点了没反应」。
-修法：`History` 分支不再动 `banner`；一次性提示交给 `ToastHost` 按 2s / 3.2s 自行退场，
+修法：`History` 分支不再动 `banner`；一次性提示由 `ChatViewModel` init 的 banner 收集器转成系统 Toast 后立即 `dismissBanner()`（自绘 `ToastHost` 已删），
 连接恢复的清理由 `connected = true/false` 两条分支负责。新增「本机动作立即提示」时不要往帧分支里塞清理逻辑。
 
 ### P-059 · 壁纸模式把 `Theme.background` 设成透明、`surface` 设成 `0.92f`

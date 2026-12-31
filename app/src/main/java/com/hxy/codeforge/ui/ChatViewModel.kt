@@ -1,6 +1,7 @@
 package com.hxy.codeforge.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hxy.codeforge.AppVisibility
@@ -413,6 +414,22 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
 
     init {
         LiveTransport.uiAttached = true
+        // 应用内一次性提示统一走系统 Toast：非动作类 banner（非 retryable / openFileTransfer）写入后立即弹出并清掉；
+        // retryable / openFileTransfer 仍留在 state.banner 由顶部常驻横幅（BannerBar）展示，保留重试/前往设置按钮。
+        viewModelScope.launch {
+            _state.map { it.banner }.distinctUntilChanged().collect { b ->
+                if (b != null && !b.retryable && !b.openFileTransfer) {
+                    Toast.makeText(
+                        getApplication(),
+                        b.text,
+                        if (b.isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
+                    ).show()
+                    // 只清掉刚弹出的这一条：期间若有新的 retryable 横幅写入，不能被顺手抹掉
+                    _state.update { s -> if (s.banner == b) s.copy(banner = null) else s }
+                }
+            }
+        }
+
         PhoneRuntime.onStopAgentTurn = { stop() }
         // 极小本地语音短语匹配：模板与技能库同目录；只有能解析成确定性手机指令的短句才学成模板
         LocalPhraseKws.init(java.io.File(getApplication<android.app.Application>().filesDir, "phone_control"))
@@ -2051,7 +2068,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         applyModel(entry.id)
     }
 
-    /** 通过 [Banner] / ToastHost 发送短时浮动提示。 */
+    /** 发送应用内一次性提示：经 state.banner 由 init 收集器弹出系统 Toast。 */
     internal fun toast(text: String, isError: Boolean = false) {
         _state.update { it.copy(banner = Banner(text, isError)) }
     }

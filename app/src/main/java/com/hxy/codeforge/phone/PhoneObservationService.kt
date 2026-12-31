@@ -19,6 +19,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,10 @@ class PhoneObservationService : AccessibilityService() {
 
     @Volatile
     private var lastScreenshotElapsedMs: Long = 0L
+
+    /** 跳转到其它应用时的系统 Toast 手势提示：记录上次提示的前台包与时间用于节流。 */
+    private var lastHintedFgPkg: String = ""
+    private var lastHintToastAtMs: Long = 0L
 
     @Volatile
     var currentPackage: String = ""
@@ -174,6 +179,20 @@ class PhoneObservationService : AccessibilityService() {
                 val label = PhoneScope.appLabel(this, activePkg)
                 PhoneTaskController.stop("检测到已进入黑名单应用「$label ($activePkg)」，已停止操控")
                 showOverlayBadge("命中黑名单：$label，已停止", isError = true)
+            }
+        }
+        // 跳转到其它应用时用系统级 Toast 提示手势（不是壳内 Compose 横幅，切到别的 App 也能看到）；8 秒节流
+        if (activePkg.isNotBlank() && activePkg != lastHintedFgPkg) {
+            lastHintedFgPkg = activePkg
+            val st = PhoneTaskController.state.value.status
+            if (activePkg != packageName && (st == PhoneTaskStatus.RUNNING || st == PhoneTaskStatus.PAUSED)) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastHintToastAtMs >= 8_000L) {
+                    lastHintToastAtMs = now
+                    runCatching {
+                        Toast.makeText(applicationContext, "点击暂停 · 长按打断", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
         // 若用户处于「示范录制」模式，采集脱敏后的手动操作事件

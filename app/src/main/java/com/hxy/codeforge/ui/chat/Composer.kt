@@ -987,7 +987,7 @@ fun Composer(
                         AppSettings.setLastModel(m.id)
                         onApplyModel(m.id)
                     }
-                // 选中后立即关闭弹层（Dialog 层级会遮挡 ToastHost 切换反馈）
+                // 选中后立即关闭弹层（切换反馈走系统 Toast，系统层展示无遮挡）
                 sheet = null
             },
             libraryModels = libraryModels,

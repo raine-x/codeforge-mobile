@@ -69,7 +69,7 @@ fun BackgroundTasksSheet(
     onStart: (command: String, label: String) -> Unit,
     onKill: (id: String) -> Unit,
     onDismiss: () -> Unit,
-    /** 顶层横幅文案：弹层是 Dialog 层级，ToastHost 被盖住，错误得在这里露出来。 */
+    /** 顶层横幅文案：错误在面板内再露一份（一次性提示已统一走系统 Toast）。 */
     banner: String? = null,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

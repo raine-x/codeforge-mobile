@@ -44,7 +44,6 @@ internal class PhoneActionOverlay(private val context: Context) {
     private var lastStartupNonceShown = 0L
     private var ballView: OverlayBallView? = null
     private var ballHidden = false
-    private var steerInput: PhoneSteerInput? = null
 
     fun attach() {
         mainHandler.post {
@@ -77,7 +76,6 @@ internal class PhoneActionOverlay(private val context: Context) {
     fun detach() {
         mainHandler.post {
             removeBall()
-            steerInput?.dismiss(restorePause = false)
             val view = overlayView ?: return@post
             overlayView = null
             attached = false
@@ -91,7 +89,6 @@ internal class PhoneActionOverlay(private val context: Context) {
             ballHidden = hidden
             overlayView?.setTemporarilyHiddenState(hidden)
             ballView?.setHiddenState(hidden)
-            steerInput?.setHiddenState(hidden)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             apply.run()
@@ -122,7 +119,6 @@ internal class PhoneActionOverlay(private val context: Context) {
                     transientDurationMs = 0L,
                 )
                 removeBall()
-                steerInput?.dismiss(restorePause = false)
             }
             return
         }
@@ -196,8 +192,8 @@ internal class PhoneActionOverlay(private val context: Context) {
             val density = dm.density
             val created = OverlayBallView(context)
             val lp = created.buildLayoutParams().apply {
-                x = (dm.widthPixels - created.collapsedSize).coerceAtLeast(0)
-                y = (dm.heightPixels * 0.46f).toInt().coerceIn(0, (dm.heightPixels - created.windowHeightPx).coerceAtLeast(0))
+                x = ((dm.widthPixels - created.collapsedSize) / 2).coerceAtLeast(0)
+                y = (dm.heightPixels * 0.78f).toInt().coerceIn(0, (dm.heightPixels - created.windowHeightPx).coerceAtLeast(0))
             }
             val added = runCatching { windowManager?.addView(created, lp) }.isSuccess
             if (!added) return
@@ -214,46 +210,72 @@ internal class PhoneActionOverlay(private val context: Context) {
         runCatching { windowManager?.removeViewImmediate(v) }
     }
 
-    /** 打开悬浮转向输入卡：打开时暂停任务，提交文本经 steer 并入当前回合后恢复。 */
-    private fun openSteerInput() {
-        val input = steerInput ?: PhoneSteerInput(context).also { steerInput = it }
-        input.show()
-    }
-
     /**
-     * 可拖动控制球：单击球体展开「暂停/继续」「急停」两个按钮，再单击收起。
+     * 悬浮语音球（零按钮交互）：
+     * - 默认：屏幕下方左右居中的大球，图标为语音输入（麦克风）；
+     * - 按住 ≥ [BALL_HOLD_MS]（不移动）→ 说话：任务自动暂停并开始录音，松手即自动识别并作为转向发送；
+     *   说话中向上滑出 [BALL_CANCEL_SLOP_DP]dp 取消；
+     * - 单击 → 暂停 / 继续；双击 → 急停；
+     * - 单指拖动 → 移动位置：拖到屏幕左/右边缘松手吸附并缩小为小圆球，再从边缘拖出恢复大球。
      * 独立成 `TYPE_ACCESSIBILITY_OVERLAY` 小窗，只占球的矩形区域，其余屏幕触摸不受影响。
      */
     private inner class OverlayBallView(context: Context) : View(context) {
 
         private val density = context.resources.displayMetrics.density
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        private val ballDiameter = 44f * density
-        private val windowHeight = (52f * density).toInt()
-        private val gap = 6f * density
-        private val steerWidth = 58f * density
-        private val pauseWidth = 64f * density
-        private val stopWidth = 62f * density
-        private val collapsedWidth = (52f * density).toInt()
-        private val expandedWidth = (collapsedWidth + gap + steerWidth + gap + pauseWidth + gap + stopWidth).toInt()
+        private val bigDiameter = 60f * density
+        private val smallDiameter = 42f * density
+        private val bigWindow = (68f * density).toInt()
+        private val smallWindow = (50f * density).toInt()
+        private val cancelSlopPx = BALL_CANCEL_SLOP_DP * density
+        private val edgeDockZonePx = 56f * density
+        private val talkTimeoutMs = 12_000L
 
-        val collapsedSize: Int get() = collapsedWidth
-        val windowHeightPx: Int get() = windowHeight
+        private var ballDiameter = bigDiameter
+        private var windowSize = bigWindow
+        private var docked = false
 
-        private var expanded = false
+        val collapsedSize: Int get() = windowSize
+        val windowHeightPx: Int get() = windowSize
+
         private var paused = false
+        private var listening = false
+        private var awaitingResult = false
+        private var cancelArmed = false
+        private var pausedByTalk = false
+        private var talkId = 0
 
+        private var pointerDown = false
         private var downRawX = 0f
         private var downRawY = 0f
-        private var downLocalX = 0f
-        private var downLocalY = 0f
         private var startX = 0
         private var startY = 0
         private var dragging = false
+        private var holdTriggered = false
+        private var multiTouch = false
+        private var pendingSingleTap: Runnable? = null
+        private var lastTapUpMs = 0L
+
+        private val holdRunnable = Runnable {
+            if (pointerDown && !dragging && !multiTouch && !holdTriggered && !awaitingResult) startTalk()
+        }
+
+        private val talkTimeout = Runnable {
+            if (awaitingResult) {
+                talkId++
+                awaitingResult = false
+                PhoneRuntime.cancelCloudVoice?.invoke()
+                PhoneObservationService.active?.showOverlayBadge("语音转写超时，已恢复任务", isError = true)
+                resumePausedByTalk()
+                invalidate()
+            }
+        }
 
         private val clayColor = Color.rgb(217, 119, 87)
         private val warmGoldColor = Color.rgb(246, 193, 119)
         private val amberColor = Color.rgb(212, 154, 42)
+        private val redColor = Color.rgb(209, 67, 58)
+        private val mutedColor = Color.rgb(150, 146, 138)
 
         private val ballFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -268,39 +290,27 @@ internal class PhoneActionOverlay(private val context: Context) {
             style = Paint.Style.FILL
             color = warmGoldColor
         }
-        private val pauseBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(238, 44, 41, 36)
-        }
-        private val pauseStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val micStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f * density
-            color = clayColor
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = warmGoldColor
         }
-        private val stopBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(242, 209, 67, 58)
-        }
-        private val btnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 12.5f * density
+            textSize = 11f * density
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
         }
-        private val stopRect = RectF()
-        private val pauseRect = RectF()
-        private val steerRect = RectF()
-        private var ballCenterX = 0f
-        private var ballCenterY = 0f
 
         init {
             isClickable = true
-            contentDescription = "手机操控控制球"
+            contentDescription = "手机操控语音球：按住说话，单击暂停，双击急停，拖到屏幕边缘缩小"
         }
 
         fun buildLayoutParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
-            collapsedWidth,
-            windowHeight,
+            windowSize,
+            windowSize,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -335,152 +345,309 @@ internal class PhoneActionOverlay(private val context: Context) {
             }
         }
 
-        private fun computeGeometry() {
-            ballCenterX = width - ballDiameter / 2f - 4f * density
-            ballCenterY = height / 2f
-            val stopRight = ballCenterX - ballDiameter / 2f - gap
-            stopRect.set(stopRight - stopWidth, 6f * density, stopRight, height - 6f * density)
-            val pauseRight = stopRect.left - gap
-            pauseRect.set(pauseRight - pauseWidth, 6f * density, pauseRight, height - 6f * density)
-            val steerRight = pauseRect.left - gap
-            steerRect.set(steerRight - steerWidth, 6f * density, steerRight, height - 6f * density)
-        }
+        // ---- 交互状态机：按住说话（松手即发）· 单击暂停/继续 · 双击急停 · 拖动/边缘吸附 ----
 
-        private fun setExpanded(expand: Boolean) {
-            if (expanded == expand) return
-            expanded = expand
-            val lp = layoutParams as? WindowManager.LayoutParams ?: return
-            val oldW = if (lp.width > 0) lp.width else collapsedWidth
-            val newW = if (expand) expandedWidth else collapsedWidth
-            // 固定窗口右缘：展开向左延伸、收起向右收回，球体位置保持原地。
-            val dm = resources.displayMetrics
-            val right = lp.x + oldW
-            lp.x = (right - newW).coerceIn(0, (dm.widthPixels - newW).coerceAtLeast(0))
-            lp.width = newW
-            lp.height = windowHeight
-            runCatching { windowManager?.updateViewLayout(this, lp) }
+        private fun startTalk() {
+            holdTriggered = true
+            dragging = false
+            val start = PhoneRuntime.startCloudVoice
+            if (start == null) {
+                PhoneObservationService.active?.showOverlayBadge("当前无法使用语音输入", isError = true)
+                return
+            }
+            val myId = ++talkId
+            listening = true
+            awaitingResult = false
+            cancelArmed = false
+            pausedByTalk = PhoneTaskController.state.value.status == PhoneTaskStatus.RUNNING
+            if (pausedByTalk) PhoneTaskController.pause("正在聆听转向…")
+            start(
+                { text -> if (myId == talkId) onTalkResult(text) },
+                { msg -> if (myId == talkId) onTalkError(msg) },
+            )
             invalidate()
         }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            computeGeometry()
-            ballStroke.color = if (paused) amberColor else clayColor
-            canvas.drawCircle(ballCenterX, ballCenterY, ballDiameter / 2f, ballFill)
-            canvas.drawCircle(ballCenterX, ballCenterY, ballDiameter / 2f - 1f * density, ballStroke)
-
-            // 运行中画暂停双竖条（提示可暂停）；暂停中画继续三角
-            if (paused) {
-                val r = 6.5f * density
-                val path = Path().apply {
-                    moveTo(ballCenterX - r * 0.6f, ballCenterY - r)
-                    lineTo(ballCenterX + r * 0.9f, ballCenterY)
-                    lineTo(ballCenterX - r * 0.6f, ballCenterY + r)
-                    close()
-                }
-                canvas.drawPath(path, iconPaint)
-            } else {
-                val barW = 3.6f * density
-                val barH = 14f * density
-                val gapHalf = 2.6f * density
-                val corner = 1.6f * density
-                val left = RectF(
-                    ballCenterX - gapHalf - barW, ballCenterY - barH / 2f,
-                    ballCenterX - gapHalf, ballCenterY + barH / 2f,
-                )
-                val right = RectF(
-                    ballCenterX + gapHalf, ballCenterY - barH / 2f,
-                    ballCenterX + gapHalf + barW, ballCenterY + barH / 2f,
-                )
-                canvas.drawRoundRect(left, corner, corner, iconPaint)
-                canvas.drawRoundRect(right, corner, corner, iconPaint)
+        private fun finishTalk(cancel: Boolean) {
+            if (!listening) return
+            listening = false
+            cancelArmed = false
+            if (cancel) {
+                talkId++
+                awaitingResult = false
+                PhoneRuntime.cancelCloudVoice?.invoke()
+                resumePausedByTalk()
+                invalidate()
+                return
             }
-
-            if (!expanded) return
-            val corner = 26f * density
-            // 转向按钮：打开悬浮输入卡（打字/输入法语音），发送后并入当前回合
-            pauseStroke.color = clayColor
-            canvas.drawRoundRect(steerRect, corner, corner, pauseBg)
-            canvas.drawRoundRect(steerRect, corner, corner, pauseStroke)
-            drawCenteredText(canvas, "转向", steerRect)
-            pauseStroke.color = if (paused) amberColor else clayColor
-            canvas.drawRoundRect(pauseRect, corner, corner, pauseBg)
-            canvas.drawRoundRect(pauseRect, corner, corner, pauseStroke)
-            drawCenteredText(canvas, if (paused) "继续" else "暂停", pauseRect)
-            canvas.drawRoundRect(stopRect, corner, corner, stopBg)
-            drawCenteredText(canvas, "急停", stopRect)
+            awaitingResult = true
+            PhoneRuntime.stopCloudVoice?.invoke()
+            removeCallbacks(talkTimeout)
+            postDelayed(talkTimeout, talkTimeoutMs)
+            invalidate()
         }
 
-        private fun drawCenteredText(canvas: Canvas, text: String, rect: RectF) {
-            val fm = btnText.fontMetrics
-            val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(text, rect.centerX(), baseline, btnText)
+        private fun onTalkResult(text: String) {
+            if (!awaitingResult && !listening) return
+            removeCallbacks(talkTimeout)
+            awaitingResult = false
+            listening = false
+            cancelArmed = false
+            invalidate()
+            val t = text.trim()
+            val handler = PhoneRuntime.onSteerFromOverlay
+            if (t.isNotEmpty() && handler != null) {
+                handler(t)
+                // 发送成功：只要当前仍为 PAUSED 就恢复 —— 暂停可能是用户先单击点的，
+                // 不恢复会让 steer 已并入却卡在 PAUSED，下一个工具调用等恢复等到超时。
+                pausedByTalk = false
+                if (PhoneTaskController.state.value.status == PhoneTaskStatus.PAUSED) {
+                    PhoneTaskController.resume()
+                }
+            } else {
+                if (t.isNotEmpty()) {
+                    PhoneObservationService.active?.showOverlayBadge("无法发送转向指令", isError = true)
+                }
+                resumePausedByTalk()
+            }
         }
+
+        private fun onTalkError(msg: String) {
+            if (!awaitingResult && !listening) return
+            removeCallbacks(talkTimeout)
+            awaitingResult = false
+            listening = false
+            cancelArmed = false
+            invalidate()
+            PhoneObservationService.active?.showOverlayBadge(msg, isError = true)
+            resumePausedByTalk()
+        }
+
+        /** 只在「暂停是本次说话造成」且当前仍为 PAUSED 时恢复，绝不把 STOPPED 翻回 RUNNING。 */
+        private fun resumePausedByTalk() {
+            if (!pausedByTalk) return
+            pausedByTalk = false
+            if (PhoneTaskController.state.value.status == PhoneTaskStatus.PAUSED) {
+                PhoneTaskController.resume()
+            }
+        }
+
+        private fun handleTap() {
+            if (awaitingResult) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val pending = pendingSingleTap
+            if (pending != null && isBallDoubleTap(lastTapUpMs, now)) {
+                removeCallbacks(pending)
+                pendingSingleTap = null
+                lastTapUpMs = 0L
+                // 双击 = 急停（立即停止，不等窗口）
+                PhoneTaskController.stop("已在悬浮球急停")
+                return
+            }
+            lastTapUpMs = now
+            val r = Runnable {
+                pendingSingleTap = null
+                when (PhoneTaskController.state.value.status) {
+                    PhoneTaskStatus.PAUSED -> PhoneTaskController.resume()
+                    PhoneTaskStatus.RUNNING -> PhoneTaskController.pause("已在悬浮球暂停")
+                    // 已停止/空闲（急停后球尚未卸载的窗口）：不再把 STOPPED 翻成 PAUSED
+                    else -> Unit
+                }
+            }
+            pendingSingleTap = r
+            postDelayed(r, BALL_DOUBLE_TAP_MS)
+        }
+
+        /** 松手落位：球心靠近左/右边缘 → 吸附并缩小；否则恢复大球并保持球心在屏幕内。 */
+        private fun settleDock(lp: WindowManager.LayoutParams) {
+            val dm = resources.displayMetrics
+            val sw = dm.widthPixels
+            val sh = dm.heightPixels
+            val centerX = lp.x + windowSize / 2f
+            val centerY = lp.y + windowSize / 2f
+            val dockLeft = centerX <= edgeDockZonePx
+            val dockRight = centerX >= sw - edgeDockZonePx
+            val shouldDock = dockLeft || dockRight
+            val newSize = if (shouldDock) smallWindow else bigWindow
+            if (shouldDock != docked || newSize != windowSize) {
+                docked = shouldDock
+                windowSize = newSize
+                ballDiameter = if (shouldDock) smallDiameter else bigDiameter
+                lp.width = newSize
+                lp.height = newSize
+                lp.x = when {
+                    dockLeft -> 0
+                    dockRight -> (sw - newSize).coerceAtLeast(0)
+                    else -> (centerX - newSize / 2f).toInt().coerceIn(0, (sw - newSize).coerceAtLeast(0))
+                }
+                lp.y = (centerY - newSize / 2f).toInt().coerceIn(0, (sh - newSize).coerceAtLeast(0))
+                runCatching { windowManager?.updateViewLayout(this, lp) }
+                invalidate()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(holdRunnable)
+            removeCallbacks(talkTimeout)
+            pendingSingleTap?.let { removeCallbacks(it) }
+            pendingSingleTap = null
+            if (listening || awaitingResult) {
+                talkId++
+                PhoneRuntime.cancelCloudVoice?.invoke()
+                listening = false
+                awaitingResult = false
+                resumePausedByTalk()
+            }
+            super.onDetachedFromWindow()
+        }
+
+        // ---- 触摸 ----
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val lp = layoutParams as? WindowManager.LayoutParams ?: return super.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (awaitingResult) return true
+                    pointerDown = true
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    downLocalX = event.x
-                    downLocalY = event.y
                     startX = lp.x
                     startY = lp.y
                     dragging = false
+                    holdTriggered = false
+                    multiTouch = false
+                    removeCallbacks(holdRunnable)
+                    postDelayed(holdRunnable, BALL_HOLD_MS)
+                    return true
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    // 双指不提供额外功能：只取消正在进行的按住/说话，避免误触发
+                    multiTouch = true
+                    removeCallbacks(holdRunnable)
+                    if (listening) finishTalk(cancel = true)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) dragging = true
+                    if (listening) {
+                        val armed = isBallTalkCancelArmed(dy, cancelSlopPx)
+                        if (armed != cancelArmed) {
+                            cancelArmed = armed
+                            invalidate()
+                        }
+                        return true
+                    }
+                    if (!holdTriggered && !multiTouch && isBallDragBeyondSlop(dx, dy, touchSlop)) {
+                        dragging = true
+                        removeCallbacks(holdRunnable)
+                    }
                     if (dragging) {
                         val dm = resources.displayMetrics
-                        lp.x = (startX + dx).toInt().coerceIn(0, (dm.widthPixels - width).coerceAtLeast(0))
-                        lp.y = (startY + dy).toInt().coerceIn(0, (dm.heightPixels - height).coerceAtLeast(0))
+                        lp.x = (startX + dx).toInt().coerceIn(0, (dm.widthPixels - windowSize).coerceAtLeast(0))
+                        lp.y = (startY + dy).toInt().coerceIn(0, (dm.heightPixels - windowSize).coerceAtLeast(0))
                         runCatching { windowManager?.updateViewLayout(this, lp) }
                     }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragging) handleTap(downLocalX, downLocalY)
+                    pointerDown = false
+                    removeCallbacks(holdRunnable)
+                    if (listening) {
+                        finishTalk(cancel = cancelArmed)
+                    } else if (dragging) {
+                        settleDock(lp)
+                    } else if (!multiTouch && !holdTriggered) {
+                        handleTap()
+                    }
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    dragging = false
+                    pointerDown = false
+                    removeCallbacks(holdRunnable)
+                    if (listening) finishTalk(cancel = true)
                     return true
                 }
             }
             return super.onTouchEvent(event)
         }
 
-        private fun handleTap(x: Float, y: Float) {
-            if (!expanded) {
-                if (isInsideBall(x, y)) setExpanded(true)
-                return
-            }
-            when {
-                steerRect.contains(x, y) -> {
-                    setExpanded(false)
-                    openSteerInput()
-                }
-                stopRect.contains(x, y) -> {
-                    setExpanded(false)
-                    PhoneTaskController.stop("已在悬浮球急停")
-                }
-                pauseRect.contains(x, y) -> {
-                    setExpanded(false)
-                    if (paused) PhoneTaskController.resume() else PhoneTaskController.pause("已在悬浮球暂停")
-                }
-                else -> setExpanded(false)
-            }
-        }
+        // ---- 绘制 ----
 
-        private fun isInsideBall(x: Float, y: Float): Boolean {
-            val dx = x - ballCenterX
-            val dy = y - ballCenterY
-            val r = ballDiameter / 2f + 6f * density
-            return dx * dx + dy * dy <= r * r
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = ballDiameter / 2f
+            val s = density * (ballDiameter / bigDiameter)
+            val listeningNow = listening
+            val waiting = awaitingResult
+            val ringColor = when {
+                listeningNow && cancelArmed -> mutedColor
+                listeningNow || waiting -> redColor
+                paused -> amberColor
+                else -> clayColor
+            }
+            ballStroke.color = ringColor
+            ballStroke.strokeWidth = (if (listeningNow || waiting) 2.6f else 1.8f) * density
+            canvas.drawCircle(cx, cy, radius, ballFill)
+            canvas.drawCircle(cx, cy, radius - 1f * density, ballStroke)
+
+            when {
+                listeningNow -> {
+                    // 说话中：红点；上滑进入取消区变灰点并显示「取消」
+                    iconPaint.color = if (cancelArmed) mutedColor else redColor
+                    canvas.drawCircle(cx, cy - (if (cancelArmed) 4f * s else 0f), 7.5f * s, iconPaint)
+                    if (cancelArmed) {
+                        labelPaint.textSize = 11f * s
+                        val fm = labelPaint.fontMetrics
+                        canvas.drawText("取消", cx, cy + 10f * s - (fm.ascent + fm.descent) / 2f, labelPaint)
+                    }
+                }
+                waiting -> {
+                    iconPaint.color = redColor
+                    canvas.drawCircle(cx - 7f * s, cy, 2.4f * s, iconPaint)
+                    canvas.drawCircle(cx, cy, 2.4f * s, iconPaint)
+                    canvas.drawCircle(cx + 7f * s, cy, 2.4f * s, iconPaint)
+                }
+                paused -> {
+                    // 暂停中：继续三角
+                    iconPaint.color = warmGoldColor
+                    val t = 7f * s
+                    val path = Path().apply {
+                        moveTo(cx - t * 0.6f, cy - t)
+                        lineTo(cx + t * 0.9f, cy)
+                        lineTo(cx - t * 0.6f, cy + t)
+                        close()
+                    }
+                    canvas.drawPath(path, iconPaint)
+                }
+                else -> {
+                    // 默认（运行中）：语音输入（麦克风）图标
+                    iconPaint.color = warmGoldColor
+                    val capW = 9f * s
+                    val capH = 16f * s
+                    val capTop = cy - 13f * s
+                    canvas.drawRoundRect(
+                        RectF(cx - capW / 2f, capTop, cx + capW / 2f, capTop + capH),
+                        capW / 2f,
+                        capW / 2f,
+                        iconPaint,
+                    )
+                    micStroke.color = warmGoldColor
+                    micStroke.strokeWidth = 2.0f * s
+                    val arcR = 8.5f * s
+                    val arcCenterY = cy - 3f * s
+                    canvas.drawArc(
+                        RectF(cx - arcR, arcCenterY - arcR, cx + arcR, arcCenterY + arcR),
+                        0f,
+                        180f,
+                        false,
+                        micStroke,
+                    )
+                    canvas.drawLine(cx, arcCenterY + arcR, cx, cy + 11f * s, micStroke)
+                }
+            }
         }
     }
 
