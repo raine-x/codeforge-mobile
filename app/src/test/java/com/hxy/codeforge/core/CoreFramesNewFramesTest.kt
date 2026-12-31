@@ -141,6 +141,20 @@ class CoreFramesNewFramesTest {
     }
 
     @Test
+    fun `重跑帧同样按需下发 thinking 且空值不下发`() {
+        val blank = JSONObject().put("type", "regenerate").putThinkingIfPresent("  ")
+        assertFalse(blank.has("thinking"))
+        val sent = JSONObject().put("type", "regenerate").putThinkingIfPresent("disable")
+        assertEquals("disable", sent.getString("thinking"))
+        val edit = JSONObject().put("type", "edit_user_message").put("back", 1).putThinkingIfPresent("disable")
+        assertEquals("disable", edit.getString("thinking"))
+        val cont = JSONObject().put("type", "continue_turn").putThinkingIfPresent("high")
+        assertEquals("high", cont.getString("thinking"))
+        val retry = JSONObject().put("type", "retry").putThinkingIfPresent("")
+        assertFalse(retry.has("thinking"))
+    }
+
+    @Test
     fun `buildUserMessage 在关闭思考时下发 disable`() {
         val off = buildUserMessage("s1", "你好", options = MessageOptions(thinking = ThinkingLevel.Off.wire))
         assertEquals("disable", off.getString("thinking"))

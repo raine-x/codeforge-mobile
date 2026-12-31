@@ -193,11 +193,12 @@ class HttpCoreTransport(
         )
     }
 
-    override fun regenerate() {
+    override fun regenerate(thinking: String) {
         send(
             JSONObject()
                 .put("type", "regenerate")
-                .put("session_id", currentSession),
+                .put("session_id", currentSession)
+                .putThinkingIfPresent(thinking),
         )
     }
 
@@ -226,28 +227,35 @@ class HttpCoreTransport(
         send(JSONObject().put("type", "cancel").put("session_id", currentSession))
     }
 
-    override fun editUserMessage(text: String, back: Int, rollbackFiles: Boolean) {
+    override fun editUserMessage(text: String, back: Int, rollbackFiles: Boolean, thinking: String) {
         send(
             JSONObject()
                 .put("type", "edit_user_message")
                 .put("session_id", currentSession)
                 .put("text", text)
                 .put("back", back)
-                .put("rollback_files", rollbackFiles),
+                .put("rollback_files", rollbackFiles)
+                .putThinkingIfPresent(thinking),
         )
     }
 
-    override fun continueTurn() {
-        send(JSONObject().put("type", "continue_turn").put("session_id", currentSession))
+    override fun continueTurn(thinking: String) {
+        send(
+            JSONObject()
+                .put("type", "continue_turn")
+                .put("session_id", currentSession)
+                .putThinkingIfPresent(thinking),
+        )
     }
 
-    override fun retry(back: Int, rollbackFiles: Boolean) {
+    override fun retry(back: Int, rollbackFiles: Boolean, thinking: String) {
         send(
             JSONObject()
                 .put("type", "retry")
                 .put("session_id", currentSession)
                 .put("back", back.coerceAtLeast(0))
-                .put("rollback_files", rollbackFiles),
+                .put("rollback_files", rollbackFiles)
+                .putThinkingIfPresent(thinking),
         )
     }
 
@@ -350,6 +358,17 @@ class HttpCoreTransport(
  * - `phone_tools`：null = 不带该字段（内核按需自动给入口），
  *   空数组 = 显式下发空数组（内核语义是「隐藏全部手机工具」）。
  */
+/**
+ * 给上行帧按需附加 `thinking` 字段（纯函数）：空值一律不下发（语义见 buildUserMessage 的说明）。
+ * 内核 `ws_handler.go` 的 regenerate / edit_user_message / continue_turn / retry 与 user_message 共用
+ * 同一个 `thinking` 字段；不下发时这些帧会退回模型默认档（DeepSeek V4 默认开启思考），
+ * 所以「关闭思考」必须在这四类帧上同样显式携带，不能只在 user_message 上带。
+ */
+internal fun JSONObject.putThinkingIfPresent(thinking: String): JSONObject {
+    thinking.trim().takeIf { it.isNotEmpty() }?.let { put("thinking", it) }
+    return this
+}
+
 internal fun buildUserMessage(
     sessionId: String,
     text: String,
@@ -363,7 +382,7 @@ internal fun buildUserMessage(
     if (attachments.isNotEmpty()) {
         o.put("attachments", JSONArray(attachments))
     }
-    options.thinking.trim().takeIf { it.isNotEmpty() }?.let { o.put("thinking", it) }
+    o.putThinkingIfPresent(options.thinking)
     options.modelId.trim().takeIf { it.isNotEmpty() }?.let { o.put("model_id", it) }
     options.phoneTools?.let { o.put("phone_tools", JSONArray(it)) }
     return o

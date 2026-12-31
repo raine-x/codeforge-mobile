@@ -1493,7 +1493,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     messages = truncateMessagesForEdit(s.messages, targetEditId, back, trimmed),
                 )
             }
-            transport?.editUserMessage(wireText, back)
+            transport?.editUserMessage(wireText, back, thinking = currentThinkingWire())
             return
         }
         if (_state.value.running) {
@@ -1691,12 +1691,24 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
      * 等不到（内核没响应 / WS 未就绪）时宁可报错也不发 —— 发出去的消息
      * 会落进旧会话或触发内核自动新建，那正是用户报告的「会话错乱」。
      */
-    /** 组装单轮上行可选参数：思考强度按当前档位 + 内核 thinking 规格解析成协议原值。 */
-    private fun currentMessageOptions(phoneTurn: Boolean = false): MessageOptions {
+    /**
+     * 当前生效的上行 `thinking` 字段（用户档位 + 内核规格解析，@phone 回合默认关闭思考）。
+     *
+     * user_message 与 regenerate / edit_user_message / continue_turn / retry 共用内核同一个 `thinking` 字段，
+     * 任何一条不带都会退回模型默认档（DeepSeek V4 默认开启思考）—— 所以所有触发「模型开始跑一轮」的帧
+     * 都必须经过这里取值。顺带写入 [LiveTransport.defaultThinking] 供无 UI 的后台触发沿用。
+     */
+    internal fun currentThinkingWire(phoneTurn: Boolean = false): String {
         val level = ThinkingLevel.fromIndex(AppSettings.thinkingLevel.value)
         val wire = effectiveThinkingWire(level.wire, AppSettings.thinkingLevelChosen.value, phoneTurn)
-        return MessageOptions(thinking = resolveThinkingWire(wire, _state.value.thinkingSpec))
+        val resolved = resolveThinkingWire(wire, _state.value.thinkingSpec)
+        LiveTransport.defaultThinking = resolved
+        return resolved
     }
+
+    /** 组装单轮上行可选参数：思考强度按当前档位 + 内核 thinking 规格解析成协议原值。 */
+    private fun currentMessageOptions(phoneTurn: Boolean = false): MessageOptions =
+        MessageOptions(thinking = currentThinkingWire(phoneTurn))
 
     private suspend fun awaitSession(t: CoreTransport): String? {
         var gate = newSessionGate
@@ -2016,7 +2028,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 approvals = emptyList(),
             )
         }
-        transport?.regenerate()
+        transport?.regenerate(currentThinkingWire())
     }
 
     fun stop() {

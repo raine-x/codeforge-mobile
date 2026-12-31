@@ -317,7 +317,11 @@ class CoreService : LifecycleService() {
                     }
                     val filterHint = if (filterParts.isEmpty()) "" else "，${filterParts.joinToString("，")}"
                     val prompt = "@traffic 持续监测增量报告：请调用 traffic.net_traffic_inspect(action=\"list_flows\", since_flow_id=$prevId$filterHint) 分析刚新增的 ${newFlows.size} 条流量及异常变化"
-                    transport.sendMessageTo(LiveTransport.activeSessionId, prompt)
+                    transport.sendMessageTo(
+                        LiveTransport.activeSessionId,
+                        prompt,
+                        options = MessageOptions(thinking = LiveTransport.defaultThinking),
+                    )
                 }
             }
         }

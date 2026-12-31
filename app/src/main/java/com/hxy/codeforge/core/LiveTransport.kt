@@ -36,6 +36,14 @@ object LiveTransport {
     @Volatile
     var activeSessionId: String = ""
 
+    /**
+     * 进程级默认思考字段（由 ChatViewModel 按当前档位与内核规格解析后写入）。
+     * 无 UI 的后台触发（如持续流量监测自动上报）走 sendMessageTo 时沿用同一档位，
+     * 否则这些帧不带 thinking 会退回模型默认思考档。
+     */
+    @Volatile
+    var defaultThinking: String = ""
+
     private val runningLock = Any()
     private val _activeRunningSessions = MutableStateFlow<Set<String>>(emptySet())
     val activeRunningSessions: StateFlow<Set<String>> = _activeRunningSessions.asStateFlow()

@@ -173,7 +173,8 @@ interface CoreTransport {
     /** 运行中追加指令并入当前上下文。 */
     fun steer(text: String)
 
-    fun regenerate()
+    /** 重新生成：内核 regenerate 与 user_message 共用 `thinking` 字段；空串 = 不下发（会退回模型默认思考档）。 */
+    fun regenerate(thinking: String = "")
     fun sendVisibility(hidden: Boolean) {}
     fun pullContext() {}
     fun pullTodos() {}
@@ -185,9 +186,9 @@ interface CoreTransport {
     /** 同步传输层记录的当前会话 id，确保上行帧携带正确的 `session_id` 而非触发服务端建新会话。 */
     fun setCurrentSession(sessionId: String) {}
 
-    fun editUserMessage(text: String, back: Int, rollbackFiles: Boolean = true) {}
-    fun continueTurn() {}
-    fun retry(back: Int, rollbackFiles: Boolean = true) {}
+    fun editUserMessage(text: String, back: Int, rollbackFiles: Boolean = true, thinking: String = "") {}
+    fun continueTurn(thinking: String = "") {}
+    fun retry(back: Int, rollbackFiles: Boolean = true, thinking: String = "") {}
     fun rewindFiles(toStep: Int) {}
     fun pullCheckpoints() {}
     fun newSession(): Boolean

@@ -115,8 +115,10 @@ internal fun ChatViewModel.refreshKernelSummaries() {
             is KernelApi.ApiResult.Err -> Unit
         }
         when (val r = a.getThinkingSpec()) {
-            is KernelApi.ApiResult.Ok -> _state.update {
-                it.copy(thinkingSpec = r.value, thinkingSteps = r.value.steps)
+            is KernelApi.ApiResult.Ok -> {
+                _state.update { it.copy(thinkingSpec = r.value, thinkingSteps = r.value.steps) }
+                // 规格一到就刷新进程级默认 thinking（无 UI 的后台触发立即沿用同一档位）
+                currentThinkingWire()
             }
             is KernelApi.ApiResult.Err -> Unit
         }

@@ -74,7 +74,7 @@ fun ChatViewModel.retryUnfinished() {
     }
     if (_state.value.running) return
     _state.update { it.copy(running = true, banner = null) }
-    transport?.retry(back, rollbackFiles = true)
+    transport?.retry(back, rollbackFiles = true, thinking = currentThinkingWire())
 }
 
 fun ChatViewModel.createSession() {
@@ -474,7 +474,7 @@ fun ChatViewModel.rewindTo(step: Int) {
 /** 继续上一轮（断点续跑）。 */
 fun ChatViewModel.continueTurn() {
     if (_state.value.running) return
-    transport?.continueTurn()
+    transport?.continueTurn(currentThinkingWire())
 }
 
 /**
