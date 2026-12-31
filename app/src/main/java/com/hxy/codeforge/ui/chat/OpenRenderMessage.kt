@@ -93,6 +93,7 @@ import com.hxy.codeforge.render.RenderMathImage
 import com.hxy.codeforge.render.RenderSpan
 import com.hxy.codeforge.render.RenderTable
 import com.hxy.codeforge.ui.browser.BrowserTarget
+import com.hxy.codeforge.ui.browser.BrowserLaunchCard
 import com.hxy.codeforge.ui.browser.HtmlBlockView
 import com.hxy.codeforge.ui.browser.HtmlLoadingBlock
 import com.hxy.codeforge.ui.browser.LocalBrowserController
@@ -537,6 +538,16 @@ private fun CodeFenceBlock(block: RenderBlock, streaming: Boolean, soleBlock: Bo
     // "xml" 仍单列在 else 分支：它只在内容确实是 SVG 时才按矢量图渲染。
     val kind = DisplayContract.fenceKind(lang)
     when {
+        // ```browser 围栏：AI 用它拉起内置浏览器（横屏进右栏、竖屏给可点卡片），地址可以是网址或本地网页路径
+        lang == "browser" -> {
+            val url = firstNonBlankLine(block.text)
+            if (openTail || url == null) {
+                StreamingTailBlock(block.text)
+            } else {
+                BrowserLaunchCard(url = url, streaming = streaming)
+            }
+        }
+
         kind == "html" -> {
             // AI 出的整页文档（题目页、解析展开、可点开的图表）：
             // 直接挂成可交互 WebView，按钮能点、答案能展开，不用来回切 App。

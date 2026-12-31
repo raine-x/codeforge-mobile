@@ -75,6 +75,27 @@ fun BrowserOverlay(
     var notice by remember { mutableStateOf<String?>(null) }
 
     val webViewRef = remember { arrayOfNulls<WebView>(1) }
+    // JS 桥回调跑在 binder 线程，改 Compose 状态要回到主线程
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    // 本地文件目标：与右栏一致，每 500ms 看一次 mtime + 长度，变了就重新读取载入
+    val localTargetPath = (target as? BrowserTarget.File)?.path.orEmpty()
+    LaunchedEffect(localTargetPath) {
+        if (localTargetPath.isBlank()) return@LaunchedEffect
+        fun stampOf(): Long = runCatching {
+            val f = java.io.File(localTargetPath)
+            f.lastModified() * 31L + f.length()
+        }.getOrDefault(0L)
+        var last = stampOf()
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            val stamp = stampOf()
+            if (stamp != 0L && stamp != last) {
+                last = stamp
+                webViewRef[0]?.let { wv -> wv.post { BrowserWeb.loadLocalFile(wv, localTargetPath) } }
+            }
+        }
+    }
 
     fun toast(msg: String) {
         notice = msg
@@ -189,9 +210,12 @@ fun BrowserOverlay(
                             webView = this,
                             interactive = true,
                             zoomAllowed = true,
+                            onError = { msg -> toast(trf("页面打开失败：{0}", msg)) },
                             listener = { url, title ->
                                 currentUrl = url
                                 pageTitle = title
+                                // 页面跳转/重载后旧的选择模式已失效，同步复位按钮状态
+                                if (picking) picking = false
                             },
                         )
                         PageBridge.attach(
@@ -200,15 +224,20 @@ fun BrowserOverlay(
                         ) { ev ->
                             when (ev.kind) {
                                 BridgeEvent.KIND_ELEMENT -> {
-                                    PageBridge.parseElement(ev.payload)?.let { el ->
-                                        onElementAddedState.value(el)
+                                    val el = PageBridge.parseElement(ev.payload)
+                                    mainHandler.post {
+                                        // 选完一个就退出选择模式：不然后续点击还会被拦成「选元素」
+                                        picking = false
+                                        if (el != null) onElementAddedState.value(el)
                                     }
                                 }
+                                BridgeEvent.KIND_PICK -> mainHandler.post { picking = false }
                             }
                         }
                         when (target) {
                             is BrowserTarget.Html -> BrowserWeb.loadHtml(this, target.html)
                             is BrowserTarget.Url -> this.loadUrl(target.url)
+                            is BrowserTarget.File -> BrowserWeb.loadLocalFile(this, target.path)
                         }
                     }
                 },

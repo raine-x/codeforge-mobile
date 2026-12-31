@@ -544,6 +544,7 @@ data class ModelEditorInitial(
 )
 
 /** Boolean? 三态 → 界面内部编码：1 支持 / 0 不支持 / -1 未声明。 */
+// P-027/P-031：三态是内核契约，不能退化成开关。
 private fun triStateOf(v: Boolean?): Int = when (v) {
     true -> 1
     false -> 0

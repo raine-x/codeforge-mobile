@@ -51,6 +51,7 @@ object AppSettings {
     private const val KEY_PLUGIN_STORE_URL = "plugin_store_url"
     private const val KEY_NOTIFY_ENABLED = "notify_enabled"
     private const val KEY_UI_LANGUAGE = "ui_language"
+    private const val KEY_BROWSER_PANE_FRACTION = "browser_pane_fraction"
 
     /** 外观值域：模糊 0–40 dp，亮度 20–100（%），越界一律夹取。 */
     const val BACKGROUND_BLUR_MAX = 40
@@ -131,6 +132,9 @@ object AppSettings {
 
     /** 自定义远端插件商店索引 URL（空串表示使用默认官方 Gitee 源）。 */
     val pluginStoreUrl = mutableStateOf("")
+
+    /** 横屏右侧浏览器栏宽度占窗口宽度的比例（0.25..0.72），拖拽结束后落盘。 */
+    val browserPaneFraction = mutableStateOf(0.45f)
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -216,6 +220,7 @@ object AppSettings {
         sttCloudModel.value = p.getString(KEY_STT_CLOUD_MODEL, null)
             ?.takeIf { it.isNotBlank() } ?: STT_CLOUD_DEFAULT_MODEL
         pluginStoreUrl.value = p.getString(KEY_PLUGIN_STORE_URL, null)?.trim().orEmpty()
+        browserPaneFraction.value = p.getFloat(KEY_BROWSER_PANE_FRACTION, 0.45f).coerceIn(0.25f, 0.72f)
         sttCloudClean.value = p.getBoolean(KEY_STT_CLOUD_CLEAN, true)
         lastSessionId.value = p.getString(KEY_LAST_SESSION_ID, null) ?: ""
         notifyEnabled.value = p.getBoolean(KEY_NOTIFY_ENABLED, true)
@@ -419,6 +424,13 @@ object AppSettings {
         val v = url.trim()
         pluginStoreUrl.value = v
         prefs?.edit()?.putString(KEY_PLUGIN_STORE_URL, v)?.apply()
+    }
+
+    /** 保存横屏右侧浏览器栏宽度比例（0.25..0.72）。 */
+    fun setBrowserPaneFraction(fraction: Float) {
+        val v = fraction.coerceIn(0.25f, 0.72f)
+        browserPaneFraction.value = v
+        prefs?.edit()?.putFloat(KEY_BROWSER_PANE_FRACTION, v)?.apply()
     }
 
 }

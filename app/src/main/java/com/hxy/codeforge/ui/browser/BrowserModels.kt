@@ -89,6 +89,9 @@ sealed interface BrowserTarget {
     data class Url(override val title: String, val url: String) : BrowserTarget
 
     data class Html(override val title: String, val html: String) : BrowserTarget
+
+    /** 本地 HTML 文件（绝对路径）；右栏会监听文件改动自动刷新。 */
+    data class File(override val title: String, val path: String) : BrowserTarget
 }
 
 /**
@@ -102,6 +105,9 @@ data class BridgeEvent(
 ) {
     companion object {
         const val KIND_ELEMENT = "element"
+
+        /** 页面侧选择模式状态变化（`0` = 已退出），宿主据此同步「选择元素」按钮状态。 */
+        const val KIND_PICK = "pick"
     }
 }
 

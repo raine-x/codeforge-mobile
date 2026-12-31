@@ -19,6 +19,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -92,6 +93,7 @@ import com.hxy.codeforge.ui.common.currentWindowMode
 import com.hxy.codeforge.ui.common.isLandscape
 import com.hxy.codeforge.ui.common.noRippleClickable
 import com.hxy.codeforge.ui.files.FileManagerSheet
+import com.hxy.codeforge.ui.sessions.GlobalSearchPanel
 import com.hxy.codeforge.ui.sessions.McpSidebarPanel
 import com.hxy.codeforge.ui.sessions.NewProjectPanel
 import com.hxy.codeforge.ui.sessions.ProjectActionsSheet
@@ -161,14 +163,22 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
     var showTodos by rememberSaveable { mutableStateOf(false) }
     // 后台脚本任务面板：从顶栏三点菜单进入（任务归内核进程，切会话不丢）
     var showTasks by rememberSaveable { mutableStateOf(false) }
-    // 侧栏浮层："" = 会话主侧栏，mcp = MCP 面板（铺满侧栏）
+    // 侧栏浮层："" = 会话主侧栏，mcp = MCP 面板，search = 会话与对话联合搜索（都铺满侧栏）
     var sidebarPage by rememberSaveable { mutableStateOf("") }
+    // 退出动画期间 sidebarPage 已被清空：记住最后一个非空面板，否则 when 匹配不到分支，180ms 滑出会变成瞬间消失
+    var sidebarShownPage by remember { mutableStateOf("") }
+    LaunchedEffect(sidebarPage) { if (sidebarPage.isNotEmpty()) sidebarShownPage = sidebarPage }
+    val sidebarVisiblePage = if (sidebarPage.isNotEmpty()) sidebarPage else sidebarShownPage
     var showNewProject by rememberSaveable { mutableStateOf(false) }
     var pickedWorkspace by rememberSaveable { mutableStateOf("") }
 
     // 内置浏览器控制器：消息流里的 HTML 块与链接卡通过它唤起全屏浏览器。
     // 用 CompositionLocal 往下传，是因为渲染树中间隔了好几层 Composable。
-    val browserController = remember { BrowserController() }
+    val browserController = remember {
+        BrowserController().apply {
+            paneFraction = com.hxy.codeforge.ui.settings.AppSettings.browserPaneFraction.value
+        }
+    }
     val chatUiActions = remember(viewModel) {
         com.hxy.codeforge.ui.chat.ChatUiActions(
             onSend = { text -> viewModel.send(text) },
@@ -219,6 +229,8 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
     Box(Modifier.fillMaxSize()) {
         // 跟随系统原生旋转：竖屏单栏，横屏切双栏（输入法与弹层随系统同步旋转）
         val mode = currentWindowMode()
+        // 右栏只在横屏双栏可用；竖屏的「打开」仍走整屏浮层
+        LaunchedEffect(mode) { browserController.rightPaneAvailable = mode != WindowMode.Compact }
         Box(Modifier.fillMaxSize()) {
             when (mode) {
                 WindowMode.Compact -> CompactLayout(
@@ -231,6 +243,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                     onSessionLongPress = { sessionActions = it },
                     onNewProject = openNewProject,
                     onOpenMcp = { sidebarPage = "mcp" },
+                    onOpenSearch = { sidebarPage = "search" },
                     onProjectLongPress = { projectActions = it },
                     onOpenTodos = {
                         viewModel.refreshTodos()
@@ -244,6 +257,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                         state,
                         viewModel,
                         mode,
+                        browserController = browserController,
                         phoneTask = phoneTask,
                         onOpenSettings = openSettingsRoot,
                         onOpenVoiceSettings = openVoiceSettings,
@@ -251,6 +265,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                         onSessionLongPress = { sessionActions = it },
                         onNewProject = openNewProject,
                         onOpenMcp = { sidebarPage = "mcp" },
+                        onOpenSearch = { sidebarPage = "search" },
                         onProjectLongPress = { projectActions = it },
                         onOpenTodos = {
                             viewModel.refreshTodos()
@@ -263,12 +278,34 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
 
             // 不用 fadeIn/fadeOut：整层做 alpha 渐变会在进退场帧里把底层侧栏与聊天内容透出来叠字。
             AnimatedVisibility(
-                visible = sidebarPage == "mcp",
+                visible = sidebarPage.isNotEmpty(),
                 enter = slideInHorizontally(tween(200)) { -it },
                 exit = slideOutHorizontally(tween(180)) { -it },
                 modifier = Modifier.fillMaxSize(),
             ) {
-                McpSidebarPanel(vm = viewModel, onClose = { sidebarPage = "" })
+                when (sidebarVisiblePage) {
+                    "mcp" -> McpSidebarPanel(vm = viewModel, onClose = { sidebarPage = "" })
+                    "search" -> GlobalSearchPanel(
+                        vm = viewModel,
+                        onClose = { sidebarPage = "" },
+                        onSelectSession = { id ->
+                            viewModel.switchSession(id)
+                            sidebarPage = ""
+                        },
+                        onSelectProject = { workspace ->
+                            viewModel.switchProject(workspace)
+                            sidebarPage = ""
+                        },
+                        onOpenFiles = {
+                            sidebarPage = ""
+                            openWorkspaceFiles()
+                        },
+                        onOpenSettings = {
+                            sidebarPage = ""
+                            openSettingsRoot()
+                        },
+                    )
+                }
             }
         }
 
@@ -316,6 +353,7 @@ fun CodeForgeApp(viewModel: ChatViewModel) {
                 },
                 onQuoteToChat = { pathForChat -> viewModel.quoteFileToInput(pathForChat) },
                 onAttachToChat = { file -> viewModel.attachFileToInput(file, attachmentRoot) },
+                onAttachFilesToChat = { files -> viewModel.attachFilesToInput(files, attachmentRoot) },
                 onNotify = { text, isError -> viewModel.toast(text, isError) },
                 onDismiss = {
                     val wasPicker = fileManagerPickerMode
@@ -500,6 +538,7 @@ private fun CompactLayout(
     onSessionLongPress: (com.hxy.codeforge.model.SessionItem) -> Unit,
     onNewProject: () -> Unit,
     onOpenMcp: () -> Unit,
+    onOpenSearch: () -> Unit,
     onProjectLongPress: (com.hxy.codeforge.model.ProjectItem) -> Unit,
     onOpenTodos: () -> Unit,
     onOpenTasks: () -> Unit,
@@ -664,6 +703,10 @@ private fun CompactLayout(
                         scope.launch { drawerState.close() }
                         onOpenMcp()
                     },
+                    onOpenSearch = {
+                        scope.launch { drawerState.close() }
+                        onOpenSearch()
+                    },
                     onOpenFiles = {
                         scope.launch { drawerState.close() }
                         onOpenWorkspaceFiles()
@@ -808,6 +851,7 @@ private fun TwoPaneLayout(
     state: ChatUiState,
     vm: ChatViewModel,
     mode: WindowMode,
+    browserController: com.hxy.codeforge.ui.browser.BrowserController,
     phoneTask: PhoneTaskState,
     onOpenSettings: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
@@ -815,6 +859,7 @@ private fun TwoPaneLayout(
     onSessionLongPress: (com.hxy.codeforge.model.SessionItem) -> Unit,
     onNewProject: () -> Unit,
     onOpenMcp: () -> Unit,
+    onOpenSearch: () -> Unit,
     onProjectLongPress: (com.hxy.codeforge.model.ProjectItem) -> Unit,
     onOpenTodos: () -> Unit,
     onOpenTasks: () -> Unit,
@@ -931,10 +976,17 @@ private fun TwoPaneLayout(
     }
 
 
+    val totalWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val paneWidthDp = (totalWidthDp * browserController.paneFraction).coerceIn(240.dp, totalWidthDp * 0.72f)
+    val totalWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { totalWidthDp.toPx() }.coerceAtLeast(1f)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         // 横屏/双栏下左边那栏可以收起来。竖屏是抽屉，不需要这个。
@@ -943,6 +995,14 @@ private fun TwoPaneLayout(
         // 而展开/收起的开关已经移到主界面顶栏（见 TopBar 的 onToggleSidebar），
         // 窄轨既挡视线又和顶栏按钮重复。
         var sidebarCollapsed by rememberSaveable { mutableStateOf(false) }
+        // 右栏伸出时左栏自动收起，给对话和浏览器让位；左栏仍可手动点顶栏三横线重新展开
+        LaunchedEffect(browserController.paneVisible) {
+            if (browserController.paneVisible) sidebarCollapsed = true
+        }
+        // 右栏全屏预览时返回键先退回分栏，避免误退出应用
+        BackHandler(enabled = browserController.paneVisible && browserController.paneFullscreen) {
+            browserController.togglePaneFullscreen()
+        }
         // 宽度用动画过渡：硬切会让整块内容瞬移，眼睛跟不上（用户反馈「没有过渡动画」）
         val sidebarWidth by animateDpAsState(
             targetValue = if (sidebarCollapsed) 0.dp else paneWidth,
@@ -962,6 +1022,7 @@ private fun TwoPaneLayout(
                 onNewProject = onNewProject,
                 onOpenSettings = onOpenSettings,
                 onOpenMcp = onOpenMcp,
+                onOpenSearch = onOpenSearch,
                 onOpenFiles = onOpenWorkspaceFiles,
                 onSelectProject = { project -> vm.switchProject(project.workspace) },
             onProjectLongPress = onProjectLongPress,
@@ -1015,6 +1076,7 @@ private fun TwoPaneLayout(
                 taskLabel = taskMenuLabel(state.tasks),
                 onOpenTasks = onOpenTasks,
                 onOpenFiles = onOpenWorkspaceFiles,
+                onToggleBrowserPane = { browserController.togglePane() },
             )
             // 需要「重试」或「前往文件传输」操作的横幅用常驻横幅（按钮得点得到）；
             // 一次性反馈已统一走系统 Toast。
@@ -1094,6 +1156,63 @@ private fun TwoPaneLayout(
                 onRemoveElement = { idx -> vm.removeElement(idx) },
             )
         }
+
+        if (browserController.paneVisible && !browserController.paneFullscreen) {
+            // 拖拽分隔条调整比例 + 占位：浏览器栏本体是外层 Box 的覆盖子节点，
+            // 这样切换全屏只改它的尺寸修饰符，同一棵组合树里的 WebView 不重建、页面不重载
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(10.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    .pointerInput(totalWidthPx) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                com.hxy.codeforge.ui.settings.AppSettings.setBrowserPaneFraction(browserController.paneFraction)
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val next = browserController.paneFraction - dragAmount / totalWidthPx
+                            browserController.paneFraction = next.coerceIn(0.25f, 0.72f)
+                        }
+                    },
+            )
+            Spacer(Modifier.width(paneWidthDp).fillMaxHeight())
+        }
+    }
+
+    if (browserController.paneVisible) {
+        val paneModifier = if (browserController.paneFullscreen) {
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        } else {
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(paneWidthDp)
+                .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        }
+        com.hxy.codeforge.ui.browser.BrowserSidePane(
+            controller = browserController,
+            workspaceRoot = com.hxy.codeforge.ui.chat.LocalAttachmentRoot.current,
+            onElementAdded = { el -> vm.addElement(el) },
+            onOpenExternal = { url ->
+                runCatching {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(url),
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }
+            },
+            onGenerateWithCodeForge = {
+                vm.prefillInput(tr("请用 CodeForge 生成一个网页："))
+            },
+            onToast = { msg -> vm.toast(msg) },
+            modifier = paneModifier.background(MaterialTheme.colorScheme.surface),
+        )
+    }
     }
 }
 
@@ -1235,6 +1354,8 @@ private fun TopBar(
     taskLabel: String = tr("后台任务"),
     onOpenTasks: () -> Unit = {},
     onOpenFiles: () -> Unit = {},
+    /** 横屏专用：开关右侧浏览器栏；null 时菜单不显示该项（竖屏）。 */
+    onToggleBrowserPane: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -1406,6 +1527,12 @@ private fun TopBar(
                         text = { Text(tr("文件管理")) },
                         onClick = { menuOpen = false; onOpenFiles() },
                     )
+                    if (onToggleBrowserPane != null) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(tr("浏览器侧栏")) },
+                            onClick = { menuOpen = false; onToggleBrowserPane() },
+                        )
+                    }
                     // 设置入口在平板手势区易被遮挡时，顶栏菜单作为保底入口
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(tr("设置")) },

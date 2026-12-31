@@ -211,34 +211,63 @@ object PageBridge {
     try {
       if (P._ro) return;
       var last = -1;
-      var send = function () {
+      var dirty = true;
+      var timer = null;
+      var hasMO = !!window.MutationObserver;
+      var lastW = window.innerWidth || 0;
+      var flush = function () {
+        timer = null;
+        if (!dirty && hasMO) return;
+        dirty = false;
         var h = P.contentHeight();
         if (h > 0 && h !== last) { last = h; post('size', String(h)); }
       };
+      var schedule = function () {
+        if (timer) return;
+        timer = setTimeout(flush, 60);
+      };
+      var mark = function () { dirty = true; schedule(); };
+      if (hasMO) {
+        try {
+          new MutationObserver(mark).observe(document.documentElement, {
+            childList: true, subtree: true, attributes: true, characterData: true
+          });
+        } catch (e) {}
+      }
+      // 资源（图片 / iframe 等）加载完成未必伴随 DOM 变更，用捕获阶段的 load 事件补脏标记
+      document.addEventListener('load', mark, true);
       if (window.ResizeObserver) {
-        P._ro = new ResizeObserver(send);
+        P._ro = new ResizeObserver(function () {
+          // 宿主按回报高度改 WebView 视口也会触发这里：只有 DOM 真变了才回报，
+          // 否则含 100vh 的页面会陷入「越来越高」的反馈环
+          if (dirty || !hasMO) schedule();
+        });
         P._ro.observe(document.documentElement);
         if (document.body) P._ro.observe(document.body);
       }
-      window.addEventListener('resize', send);
-      window.addEventListener('load', send);
-      setTimeout(send, 60);
-      setTimeout(send, 300);
+      // resize 只在宽度变化时算脏（横竖屏 / 分屏）；纯高度变化是宿主应用回报值造成的，必须忽略
+      window.addEventListener('resize', function () {
+        var w = window.innerWidth || 0;
+        if (w !== lastW) { lastW = w; mark(); }
+      });
+      window.addEventListener('load', mark);
+      setTimeout(mark, 60);
+      setTimeout(mark, 300);
     } catch (e) {}
   };
-
   var pick = null;
 
   function stopPick() {
     if (!pick) return;
-    try {
-      // 标准 DOM remove() 不依赖父节点引用，元素已被移走时亦不抛异常
-      if (pick.overlay) pick.overlay.remove();
-      if (pick.hi) pick.hi.remove();
-      if (pick.tip) pick.tip.remove();
-      if (pick.bub) pick.bub.remove();
-    } catch (e) {}
+    var p = pick;
     pick = null;
+    try {
+      if (p.hi && p.hi.remove) p.hi.remove();
+      if (p.tip && p.tip.remove) p.tip.remove();
+      if (p.bub && p.bub.remove) p.bub.remove();
+      if (p.cleanup) p.cleanup();
+    } catch (e) {}
+    post('pick', '0');
   }
 
   /** 点击特效：原地画一圈扩散的环。 */
@@ -272,7 +301,7 @@ object PageBridge {
     b.style.top = top + 'px';
   }
 
-  function showBubble(el, info) {
+  function showBubble(info) {
     var b = pick.bub;
     b.innerHTML = '';
     var head = mk('div',
@@ -316,16 +345,20 @@ object PageBridge {
     row.appendChild(add); row.appendChild(cancel);
     b.appendChild(head); b.appendChild(body); b.appendChild(note); b.appendChild(row);
     placeBubble(info.rect);
-    // 点输入框不能被当成「挑元素」——覆盖层盖在上面，事件会被它吃掉
+    // 点输入框不能被当成「挑元素」——气泡本身不在选择拦截范围内
     try { note.focus({ preventScroll: true }); } catch (e) { try { note.focus(); } catch (e2) {} }
   }
 
-  /** 开/关元素选择模式。 */
+  /**
+   * 开/关元素选择模式。
+   *
+   * 不再用全屏遮罩：遮罩会把页面滚动与点击全部挡住（页面「固定死」），而且和页面内按钮抢事件。
+   * 改为在 document 上挂捕获阶段监听：轻点（未滑动的触摸）或鼠标点击才选元素并拦掉这一次点击，
+   * 滑动照常滚动页面，选完一个还能继续滑到别处再选。
+   * 每次开启先清掉上一次遗留的监听与气泡，避免第二次开启时状态残留、点元素没反应。
+   */
   P.startPick = function () {
-    if (pick) return;
-    var ov = mk('div',
-      'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483640;' +
-      'background:transparent;cursor:crosshair;');
+    if (pick) stopPick();
     var hi = mk('div',
       'position:fixed;z-index:2147483641;pointer-events:none;display:none;' +
       'border:2px solid #8a5a3b;background:rgba(138,90,59,.16);border-radius:6px;' +
@@ -339,46 +372,47 @@ object PageBridge {
       'border:1px solid #e3ddd2;border-radius:11px;padding:9px 11px;' +
       'box-shadow:0 8px 26px rgba(0,0,0,.20);box-sizing:border-box;');
 
-    document.body.appendChild(ov);
     document.body.appendChild(hi);
     document.body.appendChild(tip);
     document.body.appendChild(bub);
 
-    var current = null;
+    var touch = null;
+    var moved = false;
+    var suppressClickUntil = 0;
+
+    /** 事件目标是否落在高亮框 / 提示 / 气泡内部（气泡里的按钮和输入框要正常可用）。 */
+    function own(node) {
+      while (node) {
+        if (node === bub || node === hi || node === tip) return true;
+        node = node.parentNode;
+      }
+      return false;
+    }
 
     /**
      * 按坐标找元素 —— 触屏与鼠标共用一条路。
-     *
-     * 为什么不靠 hover 状态：触屏设备上根本没有 mousemove，
-     * 覆盖层下的元素永远不会被「悬停」，点选就取不到元素。
-     * 所以每次都按坐标现场问一次 DOM。
-     *
-     * **要点**：覆盖层自己就盖在那个坐标上，`elementFromPoint` 返回的是它。
-     * 必须把「命中自己」的情况再往下钻一层 —— 用 `elementsFromPoint`
-     * 拿整条命中链，取第一个不是覆盖层/高亮/提示/气泡的元素。
+     * 每次都按坐标现场问一次 DOM，不依赖 hover 状态（触屏没有 hover）。
      */
     function pickAt(x, y) {
       var chain = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
       for (var i = 0; i < chain.length; i++) {
         var el = chain[i];
-        if (el === ov || el === hi || el === tip || el === bub) continue;
+        if (el === hi || el === tip || el === bub) continue;
         return el;
       }
       // 兜底：老 WebView 没有 elementsFromPoint
       var el = document.elementFromPoint(x, y);
-      if (el && el !== ov && el !== hi && el !== tip && el !== bub) return el;
+      if (el && el !== hi && el !== tip && el !== bub) return el;
       return null;
     }
 
     /** 显示高亮框与尺寸提示。 */
     function highlight(el) {
       if (!el) {
-        current = null;
         hi.style.display = 'none';
         tip.style.display = 'none';
         return;
       }
-      current = el;
       var r = el.getBoundingClientRect();
       hi.style.display = 'block';
       hi.style.left = r.left + 'px';
@@ -397,57 +431,73 @@ object PageBridge {
       tip.style.top = tt + 'px';
     }
 
-    /** 鼠标移动：跟着指针预览元素。 */
-    ov.addEventListener('mousemove', function (ev) {
-      highlight(pickAt(ev.clientX, ev.clientY));
-    });
-
-    /**
-     * 触屏移动：手指划过时同样预览。
-     *
-     * touch 事件的坐标在 `touches[0]`，不在事件本身。
-     */
-    ov.addEventListener('touchmove', function (ev) {
-      if (!ev.touches || !ev.touches.length) return;
-      var t = ev.touches[0];
-      highlight(pickAt(t.clientX, t.clientY));
-    }, { passive: true });
-
-    ov.addEventListener('mouseleave', function () {
-      hi.style.display = 'none';
-      tip.style.display = 'none';
-    }, true);
-
     /** 点选：按坐标现场取元素，不依赖 hover 状态（触屏没有 hover）。 */
     function pickAtPoint(x, y) {
-      var el = pickAt(x, y) || current;
+      var el = pickAt(x, y);
       if (!el) return;
       clickFx(x, y);
       var info = describe(el);
-      if (info) showBubble(el, info);
+      if (info) showBubble(info);
     }
 
-    ov.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      pickAtPoint(ev.clientX, ev.clientY);
-    }, true);
-
-    /**
-     * 触屏点选。
-     *
-     * touchend 的坐标在 `changedTouches[0]`。
-     * preventDefault 阻止后续的 click 重复触发一次点选。
-     */
-    ov.addEventListener('touchend', function (ev) {
-      if (!ev.changedTouches || !ev.changedTouches.length) return;
-      var t = ev.changedTouches[0];
-      ev.preventDefault();
-      ev.stopPropagation();
+    function onTouchStart(ev) {
+      if (own(ev.target)) { touch = null; return; }
+      var t = ev.touches && ev.touches[0];
+      if (!t) return;
+      touch = { x: t.clientX, y: t.clientY, at: Date.now() };
+      moved = false;
+    }
+    function onTouchMove(ev) {
+      var t = ev.touches && ev.touches[0];
+      if (!t) return;
+      if (touch) {
+        var dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+        if (dx * dx + dy * dy > 100) moved = true;
+      }
+      if (!own(ev.target)) highlight(pickAt(t.clientX, t.clientY));
+    }
+    function onTouchEnd(ev) {
+      if (own(ev.target)) { touch = null; return; }
+      var t = ev.changedTouches && ev.changedTouches[0];
+      var isTap = !!(touch && !moved && t && (Date.now() - touch.at) < 700);
+      touch = null;
+      if (!isTap) return;
+      suppressClickUntil = Date.now() + 450;
+      try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
       pickAtPoint(t.clientX, t.clientY);
-    }, true);
+    }
+    function onClickCapture(ev) {
+      if (own(ev.target)) return;
+      try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+      if (Date.now() < suppressClickUntil) return;
+      pickAtPoint(ev.clientX, ev.clientY);
+    }
+    function onMouseMove(ev) {
+      if (!own(ev.target)) highlight(pickAt(ev.clientX, ev.clientY));
+    }
+    function onScroll() {
+      hi.style.display = 'none';
+      tip.style.display = 'none';
+    }
 
-    pick = { overlay: ov, hi: hi, tip: tip, bub: bub };
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
+    document.addEventListener('mousemove', onMouseMove, true);
+    document.addEventListener('click', onClickCapture, true);
+    window.addEventListener('scroll', onScroll, true);
+
+    pick = {
+      hi: hi, tip: tip, bub: bub,
+      cleanup: function () {
+        document.removeEventListener('touchstart', onTouchStart, true);
+        document.removeEventListener('touchmove', onTouchMove, true);
+        document.removeEventListener('touchend', onTouchEnd, true);
+        document.removeEventListener('mousemove', onMouseMove, true);
+        document.removeEventListener('click', onClickCapture, true);
+        window.removeEventListener('scroll', onScroll, true);
+      }
+    };
   };
 
   P.stopPick = stopPick;

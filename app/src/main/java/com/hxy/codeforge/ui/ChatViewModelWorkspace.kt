@@ -413,6 +413,54 @@ fun ChatViewModel.attachFileToInput(file: java.io.File, activeWorkspaceRoot: Str
     }
 }
 
+/**
+ * 批量装入附件槽：文件管理器多选后一次附加。
+ *
+ * 不能循环调 [attachFileToInput] —— 后者每次都把 editAttachments 覆盖成 listOf(target)，
+ * 循环只会留下最后一个文件；这里统一解析工作区相对路径或暂存副本后追加到现有附件。
+ */
+fun ChatViewModel.attachFilesToInput(files: List<java.io.File>, activeWorkspaceRoot: String) {
+    val valid = files.filter { it.isFile }
+    if (valid.isEmpty()) {
+        toast(tr("没有可附加的文件"), isError = true)
+        return
+    }
+    viewModelScope.launch {
+        val targets = withContext(Dispatchers.IO) {
+            val rootDir = activeWorkspaceRoot.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+            val rootCanon = rootDir?.let { runCatching { it.canonicalFile }.getOrNull() }
+            val prefix = rootCanon?.path?.trimEnd(java.io.File.separatorChar)?.plus(java.io.File.separator)
+            valid.mapNotNull { file ->
+                val fileCanon = runCatching { file.canonicalFile }.getOrNull()
+                if (fileCanon != null && prefix != null && fileCanon.path.startsWith(prefix)) {
+                    rootCanon.toPath().relativize(fileCanon.toPath()).toString().replace('\\', '/')
+                } else {
+                    EnvKit.stageFileToOutbox(getApplication(), file)
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            toast(tr("没有可附加的文件"), isError = true)
+            return@launch
+        }
+        val skipped = valid.size - targets.size
+        _state.update {
+            it.copy(
+                editText = null,
+                editAttachments = (it.editAttachments + targets).distinct(),
+                editBack = null,
+                editMessageId = null,
+                editSeq = ++editSeqCounter,
+            )
+        }
+        if (skipped > 0) {
+            toast(trf("已附加 {0} 个文件，{1} 个跳过", targets.size, skipped), isError = false)
+        } else {
+            toast(trf("已附加 {0} 个文件", targets.size), isError = false)
+        }
+    }
+}
+
 /** 原样重发：原文+附件按一条新用户消息再走一遍（运行中自动并入 steer），先退出未发出的编辑态。 */
 fun ChatViewModel.resendUser(message: ChatMessage) {
     clearEdit()

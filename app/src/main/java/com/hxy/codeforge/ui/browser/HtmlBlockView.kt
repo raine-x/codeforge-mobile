@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -33,7 +32,7 @@ import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.common.tr
 
 /**
- * 对话流内的嵌入式 WebView HTML 块，高度按内容自适应并限制在 [MIN_H]..[MAX_H] 之间。
+ * 对话流内的嵌入式 WebView HTML 块，高度按页面内容自适应（CSS px 直接按 dp 用，不再设上限）。
  */
 @Composable
 fun HtmlBlockView(
@@ -43,7 +42,6 @@ fun HtmlBlockView(
     onOpenInApp: ((BrowserTarget) -> Unit)? = null,
     onOpenExternal: ((String) -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
     val context = LocalContext.current
     val controller = LocalBrowserController.current
     val chatActions = com.hxy.codeforge.ui.chat.LocalChatUiActions.current
@@ -85,21 +83,19 @@ fun HtmlBlockView(
             }
         }
 
-        // 页面报的是 CSS px；要按密度换算成物理像素再夹取。
-        // Dp * Float 得到的还是 Dp，所以必须走 Density.toPx()。
-        val minPx = with(density) { MIN_H.toPx() }.toInt()
-        val maxPx = with(density) { MAX_H.toPx() }.toInt()
-        val fallbackPx = with(density) { DEFAULT_H.toPx() }.toInt()
+        // 页面在 viewport width=device-width 下报的是 CSS px，1 CSS px ≈ 1dp。
+        // 旧实现把它当物理 px 再除 density，竖屏下高度缩到约 1/3，再被 520dp 上限截成半屏、内部滚动；
+        // 现在直接按 CSS px 当 dp 用，只保留下限，不再设上限 —— 网页有多高就显示多高。
         val contentHeight = if (heightPx > 0) {
-            heightPx.coerceIn(minPx, maxPx)
+            maxOf(heightPx, MIN_H.value.toInt()).dp
         } else {
-            fallbackPx
+            DEFAULT_H
         }
 
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(with(density) { contentHeight.toDp() }),
+                .height(contentHeight),
             factory = { ctx ->
                 WebView(ctx).apply {
                     // 背景透明：页面自带背景直接透出来，不闪白、不叠一层白底
@@ -245,9 +241,6 @@ private fun ToolChip(label: String, onClick: () -> Unit) {
 
 /** 内容太矮不好看，给个下限。 */
 private val MIN_H = 140.dp
-
-/** 上限：再高就内部滚动，不把消息流撑开。 */
-private val MAX_H = 520.dp
 
 /** 还没量到高度时的兜底。 */
 private val DEFAULT_H = 260.dp

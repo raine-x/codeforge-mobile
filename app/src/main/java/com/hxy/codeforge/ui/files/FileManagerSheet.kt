@@ -105,6 +105,9 @@ private enum class SortMode(val label: String) {
     fun next(): SortMode = entries[(ordinal + 1) % entries.size]
 }
 
+/** 批量搬运的两种方式：移动到目标目录 / 复制到目标目录。 */
+private enum class BatchTransfer { MOVE, COPY }
+
 private data class FsEntry(
     val file: File,
     val name: String,
@@ -162,6 +165,8 @@ fun FileManagerSheet(
     onOpenFolderAsProject: ((File) -> Unit)? = null,
     onQuoteToChat: (String) -> Unit,
     onAttachToChat: (File) -> Unit,
+    /** 批量装入附件槽；缺省逐项回调 [onAttachToChat]。 */
+    onAttachFilesToChat: (List<File>) -> Unit = { files -> files.forEach(onAttachToChat) },
     onNotify: (String, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -213,6 +218,13 @@ fun FileManagerSheet(
     var renameTarget by remember { mutableStateOf<FsEntry?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<FsEntry?>(null) }
+    // 批量模式：行首出现勾选框，工具条换成批量操作；勾选按绝对路径记录，可跨目录累积
+    var batchMode by remember { mutableStateOf(false) }
+    var batchPicked by remember { mutableStateOf(setOf<String>()) }
+    var batchDeleteConfirm by remember { mutableStateOf(false) }
+    var transferMode by remember { mutableStateOf<BatchTransfer?>(null) }
+    var transferDest by remember { mutableStateOf("") }
+    var transferSubDirs by remember { mutableStateOf<List<File>>(emptyList()) }
     var showNewFolder by remember { mutableStateOf(false) }
     var newFolderInput by remember { mutableStateOf("") }
     var previewState by remember { mutableStateOf<TextPreviewState?>(null) }
@@ -231,6 +243,26 @@ fun FileManagerSheet(
     val atRoot = remember(currentDir, rootDir) {
         if (currentDir == null || rootDir == null) true
         else runCatching { currentDir.canonicalFile == rootDir.canonicalFile }.getOrDefault(true)
+    }
+
+    // 切换存储根时清空勾选：旧根的路径在删除边界校验里会被拒，留着「已选 N 项」只会骗人
+    LaunchedEffect(selectedRoot) {
+        batchPicked = emptySet()
+    }
+
+    // 搬运对话框里的目标目录子文件夹列表（IO 线程读，避免大目录卡住输入）
+    LaunchedEffect(transferMode, transferDest) {
+        if (transferMode == null) {
+            transferSubDirs = emptyList()
+            return@LaunchedEffect
+        }
+        transferSubDirs = withContext(Dispatchers.IO) {
+            runCatching {
+                File(transferDest).listFiles()
+                    ?.filter { it.isDirectory && it.canRead() }
+                    ?.sortedBy { it.name.lowercase() }
+            }.getOrNull().orEmpty()
+        }
     }
 
     fun navigateUp() {
@@ -579,9 +611,85 @@ fun FileManagerSheet(
                         newFolderInput = ""
                         showNewFolder = true
                     }
+                } else if (batchMode) {
+                    // 批量操作条
+                    ToolChip(tr("全选"), enabled = !busy && displayedEntries.isNotEmpty()) {
+                        batchPicked = displayedEntries.map { it.file.absolutePath }.toSet()
+                    }
+                    if (batchPicked.isEmpty()) {
+                        ToolChip(tr("勾选下面的文件或文件夹后统一操作"), enabled = false) {}
+                    } else {
+                        ToolChip(tr("清空选择"), enabled = !busy) { batchPicked = emptySet() }
+                        ToolChip(
+                            trf("删除 {0} 项", batchPicked.size),
+                            enabled = !busy,
+                            accent = true,
+                        ) { batchDeleteConfirm = true }
+                        // 默认目标取父目录：原地放回当前目录在「移动」语义下全是失败，只会弹出「已移动 0 项」
+                        val startDest = currentDir?.let { cur ->
+                            val parent = cur.parentFile
+                            if (parent != null && rootDir != null && EnvKit.isSameOrInside(parent, rootDir)) {
+                                parent.absolutePath
+                            } else {
+                                cur.absolutePath
+                            }
+                        }.orEmpty()
+                        ToolChip(tr("移动…"), enabled = !busy) {
+                            transferDest = startDest
+                            transferMode = BatchTransfer.MOVE
+                        }
+                        ToolChip(tr("复制…"), enabled = !busy) {
+                            transferDest = startDest
+                            transferMode = BatchTransfer.COPY
+                        }
+                        if (selectedRoot != FileRootKey.DEVICE) {
+                            ToolChip(tr("打包导出"), enabled = !busy) {
+                                val entries = batchPicked.map { File(it) }
+                                val zipName = "selected-${System.currentTimeMillis() / 1000}.zip"
+                                busy = true
+                                scope.launch {
+                                    val out = withContext(Dispatchers.IO) {
+                                        EnvKit.exportEntriesAsZip(context, entries, zipName)
+                                    }
+                                    busy = false
+                                    if (out != null) {
+                                        onNotify(trf("已导出 {0} 项到 Download/CodeForge/{1}", entries.size, out.name), false)
+                                        batchMode = false
+                                        batchPicked = emptySet()
+                                    } else {
+                                        onNotify(tr("所选内容为空或导出失败"), true)
+                                    }
+                                }
+                            }
+                        }
+                        ToolChip(tr("引用到对话"), enabled = !busy) {
+                            val paths = batchPicked.map { formatPathForChat(File(it), activeWorkspaceRoot) }
+                            onQuoteToChat(paths.joinToString("\n"))
+                            batchMode = false
+                            batchPicked = emptySet()
+                            onDismiss()
+                        }
+                        if (batchPicked.any { File(it).isFile }) {
+                            ToolChip(tr("作为附件发送"), enabled = !busy) {
+                                val files = batchPicked.map { File(it) }.filter { it.isFile }
+                                onAttachFilesToChat(files)
+                                batchMode = false
+                                batchPicked = emptySet()
+                                onDismiss()
+                            }
+                        }
+                    }
+                    ToolChip(tr("完成"), enabled = !busy) {
+                        batchMode = false
+                        batchPicked = emptySet()
+                    }
                 } else if (selectedRoot == FileRootKey.CACHE) {
                     ToolChip(tr("清空暂存与缓存"), enabled = !busy, accent = true) {
                         showClearCacheConfirm = true
+                    }
+                    ToolChip(tr("批量"), enabled = !busy) {
+                        batchMode = true
+                        batchPicked = emptySet()
                     }
                 } else {
                     if (canActAsProject && selectedRoot != FileRootKey.CURRENT && onOpenFolderAsProject != null) {
@@ -605,6 +713,10 @@ fun FileManagerSheet(
                     ToolChip(tr("新建文件夹"), enabled = !busy && currentDir != null) {
                         newFolderInput = ""
                         showNewFolder = true
+                    }
+                    ToolChip(tr("批量"), enabled = !busy) {
+                        batchMode = true
+                        batchPicked = emptySet()
                     }
                     ToolChip(tr("打包导出"), enabled = !busy && currentDir != null && selectedRoot != FileRootKey.DEVICE) {
                         val target = currentDir ?: return@ToolChip
@@ -673,21 +785,26 @@ fun FileManagerSheet(
                         FileRow(
                             entry = entry,
                             projectLabel = matchedProject,
-                            pickActionLabel = if (pickerMode && entry.isDir && onPickDirectory != null) tr("选定") else null,
-                            onPickAction = if (pickerMode && entry.isDir && onPickDirectory != null) {
+                            pickActionLabel = if (!batchMode && pickerMode && entry.isDir && onPickDirectory != null) tr("选定") else null,
+                            onPickAction = if (!batchMode && pickerMode && entry.isDir && onPickDirectory != null) {
                                 { onPickDirectory(entry.file) }
                             } else {
                                 null
                             },
+                            batchSelecting = batchMode,
+                            checked = entry.file.absolutePath in batchPicked,
                             onClick = {
-                                if (entry.isDir) {
+                                if (batchMode) {
+                                    val path = entry.file.absolutePath
+                                    batchPicked = if (path in batchPicked) batchPicked - path else batchPicked + path
+                                } else if (entry.isDir) {
                                     currentPath = entry.file.absolutePath
                                     query = ""
                                 } else if (!pickerMode) {
                                     actionTarget = entry
                                 }
                             },
-                            onMore = { actionTarget = entry },
+                            onMore = { if (!batchMode) actionTarget = entry },
                         )
                     }
                 }
@@ -1031,6 +1148,176 @@ fun FileManagerSheet(
         )
     }
 
+    // 批量删除确认
+    if (batchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { batchDeleteConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+            title = { Text(tr("确认删除所选文件")) },
+            text = { Text(trf("将永久删除选中的 {0} 项（含文件夹内全部内容），且不可恢复。", batchPicked.size)) },
+            dismissButton = {
+                TextButton(onClick = { batchDeleteConfirm = false }) { Text(tr("取消")) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val root = rootDir
+                    val targets = batchPicked.map { File(it) }
+                    batchDeleteConfirm = false
+                    if (root == null || targets.isEmpty()) return@TextButton
+                    busy = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            var ok = 0
+                            var fail = 0
+                            targets.forEach { f ->
+                                if (EnvKit.deleteRecursivelySafe(f, root)) ok++ else fail++
+                            }
+                            ok to fail
+                        }
+                        busy = false
+                        reloadSeq++
+                        val (ok, fail) = result
+                        if (fail == 0) {
+                            onNotify(trf("已删除 {0} 项", ok), false)
+                            batchMode = false
+                        } else {
+                            onNotify(trf("已删除 {0} 项，{1} 项失败", ok, fail), true)
+                        }
+                        batchPicked = emptySet()
+                    }
+                }) { Text(tr("删除"), color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+
+    // 批量移动/复制：选目标目录后逐个搬运
+    transferMode?.let { mode ->
+        val destDir = transferDest.takeIf { it.isNotBlank() }?.let { File(it) }
+        val destRoot = rootDir
+        // 所选项目全都已经在目标目录里：移动会逐个被判为原地移动而失败，直接禁用确认
+        val destCanonPath = destDir?.let { runCatching { it.canonicalPath }.getOrNull() }
+        val allInDest = destCanonPath != null && batchPicked.isNotEmpty() && batchPicked.all { p ->
+            runCatching { File(p).parentFile?.canonicalPath }.getOrNull() == destCanonPath
+        }
+        AlertDialog(
+            onDismissRequest = { transferMode = null },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+            title = { Text(if (mode == BatchTransfer.MOVE) tr("移动到…") else tr("复制到…")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = trf("选择目标目录：{0}", destDir?.let { relativeBreadcrumb(destRoot, it) } ?: "/"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (destDir != null && destRoot != null && !sameWorkspacePath(destDir.absolutePath, destRoot.absolutePath)) {
+                        ToolChip(tr("上一级"), enabled = !busy) {
+                            transferDest = (destDir.parentFile ?: destRoot).absolutePath
+                        }
+                    }
+                    if (allInDest && mode == BatchTransfer.MOVE) {
+                        Text(
+                            text = tr("所选项目已在该目录中"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Clay,
+                        )
+                    }
+                    if (transferSubDirs.isEmpty()) {
+                        Text(
+                            text = tr("没有子文件夹"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(transferSubDirs, key = { it.absolutePath }) { dir ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                        .noRippleClickable { transferDest = dir.absolutePath }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GlyphIcon(Glyph.Folder, 15.dp, Clay)
+                                    Text(
+                                        text = dir.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    GlyphIcon(Glyph.Chevron, 12.dp, MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { transferMode = null }) { Text(tr("取消")) }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && destDir != null && !(mode == BatchTransfer.MOVE && allInDest),
+                    onClick = {
+                        val dest = destDir ?: return@TextButton
+                        val targets = batchPicked.map { File(it) }
+                        val op = mode
+                        transferMode = null
+                        if (targets.isEmpty()) return@TextButton
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                var ok = 0
+                                var fail = 0
+                                targets.forEach { f ->
+                                    val moved = if (op == BatchTransfer.MOVE) {
+                                        EnvKit.moveEntryTo(f, dest)
+                                    } else {
+                                        EnvKit.copyEntryTo(f, dest)
+                                    }
+                                    if (moved != null) ok++ else fail++
+                                }
+                                ok to fail
+                            }
+                            busy = false
+                            reloadSeq++
+                            val (ok, fail) = result
+                            if (fail == 0) {
+                                onNotify(
+                                    if (op == BatchTransfer.MOVE) trf("已移动 {0} 项", ok) else trf("已复制 {0} 项", ok),
+                                    false,
+                                )
+                                batchMode = false
+                            } else {
+                                onNotify(
+                                    if (op == BatchTransfer.MOVE) {
+                                        trf("已移动 {0} 项，{1} 项失败", ok, fail)
+                                    } else {
+                                        trf("已复制 {0} 项，{1} 项失败", ok, fail)
+                                    },
+                                    true,
+                                )
+                            }
+                            batchPicked = emptySet()
+                        }
+                    },
+                ) { Text(if (mode == BatchTransfer.MOVE) tr("移动到这里") else tr("复制到这里")) }
+            },
+        )
+    }
+
     // 清空暂存与缓存确认
     if (showClearCacheConfirm) {
         AlertDialog(
@@ -1097,6 +1384,8 @@ private fun FileRow(
     projectLabel: String? = null,
     pickActionLabel: String? = null,
     onPickAction: (() -> Unit)? = null,
+    batchSelecting: Boolean = false,
+    checked: Boolean = false,
     onClick: () -> Unit,
     onMore: () -> Unit,
 ) {
@@ -1104,7 +1393,7 @@ private fun FileRow(
     val tint = if (entry.isDir) Clay else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        color = if (checked) Clay.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
         modifier = Modifier
             .fillMaxWidth()
             .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
@@ -1115,6 +1404,24 @@ private fun FileRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (batchSelecting) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (checked) Clay else MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) {
+                        GlyphIcon(
+                            glyph = Glyph.Check,
+                            size = 11.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.4.dp,
+                        )
+                    }
+                }
+            }
             GlyphIcon(glyph = glyph, size = 18.dp, color = tint)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1157,18 +1464,20 @@ private fun FileRow(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .noRippleClickable(onClick = onMore),
-                contentAlignment = Alignment.Center,
-            ) {
-                GlyphIcon(
-                    glyph = Glyph.MenuDots,
-                    size = 15.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (!batchSelecting) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .noRippleClickable(onClick = onMore),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(
+                        glyph = Glyph.MenuDots,
+                        size = 15.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

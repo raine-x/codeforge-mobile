@@ -300,6 +300,131 @@ object EnvKit {
         return runCatching { entryCanon.deleteRecursively() }.getOrDefault(false)
     }
 
+    /** entry 是否位于 ancestor 目录内（含相等）；用来阻拦「把目录移动/复制进它自己」。 */
+    internal fun isSameOrInside(entry: File, ancestor: File): Boolean {
+        val entryCanon = runCatching { entry.canonicalFile }.getOrNull() ?: return false
+        val ancCanon = runCatching { ancestor.canonicalFile }.getOrNull() ?: return false
+        if (entryCanon == ancCanon) return true
+        val prefix = ancCanon.path.trimEnd(File.separatorChar) + File.separator
+        return entryCanon.path.startsWith(prefix)
+    }
+
+    /** 目标目录里的不冲突名字（保留原文件名，不做导入用的名称清洗）。 */
+    internal fun uniqueChildName(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var n = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$stem-$n$ext")
+            n++
+        }
+        return candidate
+    }
+
+    /**
+     * 把 entry 移动到 destDir（重名自动追加序号）。
+     *
+     * 拒绝两类危险目标：destDir 位于 entry 自身或子目录内（会把目录搬进自己）；
+     * destDir 就是 entry 的父目录（原地移动没意义，视为失败让调用方跳过）。
+     * renameTo 跨文件系统会失败，此时回落「复制成功后再删除源」。
+     */
+    internal fun moveEntryTo(entry: File, destDir: File): File? {
+        if (!entry.exists() || !destDir.isDirectory) return null
+        val srcCanon = runCatching { entry.canonicalFile }.getOrNull() ?: return null
+        val destCanon = runCatching { destDir.canonicalFile }.getOrNull() ?: return null
+        if (isSameOrInside(destCanon, srcCanon)) return null
+        if (srcCanon.parentFile?.canonicalPath == destCanon.path) return null
+        val target = uniqueChildName(destDir, entry.name)
+        if (runCatching { entry.renameTo(target) }.getOrDefault(false)) return target
+        val copied = copyEntryTo(entry, destDir) ?: return null
+        if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) return copied
+        runCatching { copied.deleteRecursively() }
+        return null
+    }
+
+    /** 把 entry（文件或目录）递归复制到 destDir（重名自动追加序号）；目录不允许复制进自身/子目录。 */
+    internal fun copyEntryTo(entry: File, destDir: File): File? {
+        if (!entry.exists() || !destDir.isDirectory) return null
+        val srcCanon = runCatching { entry.canonicalFile }.getOrNull() ?: return null
+        val destCanon = runCatching { destDir.canonicalFile }.getOrNull() ?: return null
+        if (entry.isDirectory && isSameOrInside(destCanon, srcCanon)) return null
+        val target = uniqueChildName(destDir, entry.name)
+        return runCatching {
+            if (entry.isDirectory) {
+                if (!entry.copyRecursively(target, overwrite = false)) return null
+            } else {
+                entry.inputStream().use { input -> target.outputStream().use { out -> input.copyTo(out) } }
+            }
+            target
+        }.getOrNull()
+    }
+
+    /**
+     * 把多个条目打包写入 out：文件落在压缩包根层，目录保留顶层目录名后递归写入。
+     * 同名条目自动追加序号，避免 ZipEntry 重名导致解压覆盖；没有任何文件写入返回 false。
+     */
+    internal fun zipEntriesTo(entries: List<File>, out: File): Boolean {
+        val existing = entries.filter { it.exists() }
+        if (existing.isEmpty()) return false
+        return runCatching {
+            out.parentFile?.mkdirs()
+            var written = 0
+            val usedNames = HashSet<String>()
+            fun uniqueZipName(raw: String): String {
+                if (usedNames.add(raw)) return raw
+                val dot = raw.lastIndexOf('.')
+                val stem = if (dot > 0) raw.substring(0, dot) else raw
+                val ext = if (dot > 0) raw.substring(dot) else ""
+                var n = 2
+                while (true) {
+                    val cand = "$stem-$n$ext"
+                    if (usedNames.add(cand)) return cand
+                    n++
+                }
+            }
+            java.util.zip.ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                existing.forEach { entry ->
+                    if (entry.isFile) {
+                        zip.putNextEntry(java.util.zip.ZipEntry(uniqueZipName(entry.name)))
+                        entry.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                        written++
+                    } else if (entry.isDirectory) {
+                        val top = uniqueZipName(entry.name)
+                        val base = entry.toPath()
+                        entry.walkTopDown().forEach { f ->
+                            if (f.isFile) {
+                                val inner = base.relativize(f.toPath()).toString().replace('\\', '/')
+                                zip.putNextEntry(java.util.zip.ZipEntry("$top/$inner"))
+                                f.inputStream().use { it.copyTo(zip) }
+                                zip.closeEntry()
+                                written++
+                            }
+                        }
+                    }
+                }
+            }
+            written > 0
+        }.getOrDefault(false)
+    }
+
+    /** 将选中的多个文件/文件夹打包导出到 Download/CodeForge；所选内容为空或写入失败返回 null。 */
+    fun exportEntriesAsZip(context: Context, entries: List<File>, zipName: String): File? {
+        val existing = entries.filter { it.exists() }
+        if (existing.isEmpty()) return null
+        val outDir = File(publicDownloadsDir(context) ?: return null, "CodeForge").apply { mkdirs() }
+        val target = uniqueChildFile(outDir, zipName, "export.zip")
+        return if (zipEntriesTo(existing, target)) {
+            target
+        } else {
+            runCatching { target.delete() }
+            null
+        }
+    }
+
     /** 清空目录内容但保留目录本身，返回成功清理的直接子项数。 */
     internal fun clearDirectoryContents(dir: File): Int {
         if (!dir.isDirectory) return 0

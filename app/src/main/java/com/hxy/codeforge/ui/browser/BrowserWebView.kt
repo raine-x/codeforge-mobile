@@ -6,7 +6,9 @@ import android.util.Log
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,6 +46,8 @@ object BrowserWeb {
         zoomAllowed: Boolean = false,
         listener: PageListener? = null,
         onConsole: ((String) -> Unit)? = null,
+        /** 主文档加载失败（网络/证书/明文被拦/HTTP 错误）时回调，供界面提示原因而不是一片空白。 */
+        onError: ((String) -> Unit)? = null,
     ) {
         val s: WebSettings = webView.settings
         s.javaScriptEnabled = true
@@ -75,6 +79,30 @@ object BrowserWeb {
                     "window.__cf && window.__cf.observeSize ? window.__cf.observeSize() : 0;",
                     null,
                 )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    val desc = error?.description?.toString().orEmpty()
+                    val code = error?.errorCode ?: 0
+                    onError?.invoke("$desc ($code)")
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (request?.isForMainFrame == true) {
+                    onError?.invoke("HTTP ${errorResponse?.statusCode}")
+                }
             }
 
             override fun shouldOverrideUrlLoading(
@@ -111,6 +139,25 @@ object BrowserWeb {
      */
     fun loadHtml(webView: WebView, html: String) {
         webView.loadDataWithBaseURL(BASE_URL, ensureViewport(html), "text/html", "utf-8", null)
+    }
+
+    /** 读取本地 HTML 文件并载入；读不到时载入一段错误提示。返回是否读取成功。 */
+    fun loadLocalFile(webView: WebView, path: String): Boolean {
+        val f = java.io.File(path)
+        val text = runCatching { if (f.isFile) f.readText(Charsets.UTF_8) else null }.getOrNull()
+        if (text == null) {
+            val safe = path.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            loadHtml(
+                webView,
+                "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+                    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head>" +
+                    "<body style=\"font:14px system-ui,sans-serif;padding:24px;color:#8a8a8a\">" +
+                    "无法读取本地文件：$safe</body></html>",
+            )
+            return false
+        }
+        loadHtml(webView, text)
+        return true
     }
 
     /** 保证有 viewport meta；已有就保留 AI 自己写的（可能带 user-scalable=no）。 */

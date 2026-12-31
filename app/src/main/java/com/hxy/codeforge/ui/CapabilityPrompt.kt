@@ -33,6 +33,8 @@ internal val CLIENT_CAPABILITY_PROMPT: String = """
   - 快捷动作按钮：{"kind":"actions","items":[{"label":"继续深入","action":"send|prefill","payload":"...","style":"primary|secondary|outline"}]}
 - 可交互网页：完整 HTML 文档（自 <!DOCTYPE html> 起、至 </html> 止）单独输出，或放进 ```html 围栏；
   渲染成可实时操作的页面，用户还可从页面里挑出元素继续讨论，也可通过 data-cf-send / data-cf-prefill 或 window.__cf.send(text) / window.__cf.prefill(text) 直接回传对话。
+- 打开浏览器：```browser 围栏内首行写地址（http(s) 链接，或工作区里已写好的 .html 文件相对/绝对路径），
+  客户端会在横屏的右侧浏览器栏自动加载该页面（竖屏渲染成可点卡片）；本地网页文件改动后自动刷新，适合边改边预览自己写出的页面。
 - 地址既可以是网络链接，也可以是工作区相对路径（如 attachments/a.png）。
 
 怎么选

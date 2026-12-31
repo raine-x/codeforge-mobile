@@ -23,14 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,31 +37,24 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hxy.codeforge.core.KernelApi
 import com.hxy.codeforge.model.ProjectItem
 import com.hxy.codeforge.model.SessionItem
 import com.hxy.codeforge.ui.common.Glyph
 import com.hxy.codeforge.ui.common.GlyphIcon
 import com.hxy.codeforge.ui.common.noRippleClickable
-import com.hxy.codeforge.ui.common.splitHighlightParts
 import com.hxy.codeforge.ui.theme.Clay
 import com.hxy.codeforge.ui.theme.SerifTitle
 import com.hxy.codeforge.ui.common.tr
 import com.hxy.codeforge.ui.common.trf
-import kotlinx.coroutines.launch
 
 /**
  * 会话侧栏与抽屉布局：
  *
- *  - 顶部「新建项目」入口 + 导航（对话 / MCP）；
+ *  - 顶部「新建项目」入口 + 导航（对话 / 文件 / 插件 / 搜索）；
  *  - 中部按**工作区（项目）分组**：项目行带折叠箭头、项目名、＋新建会话、⋯菜单，
  *    项目下缩进列出属于它的会话；不属于任何项目的旧会话归到「其他对话」；
  *  - 底部固定：设置入口 + 新建对话胶囊。
@@ -87,6 +78,8 @@ fun SessionPane(
     workspaceSwitching: Boolean = false,
     onOpenMcp: () -> Unit = {},
     onOpenFiles: () -> Unit = {},
+    /** 侧栏「搜索」入口：打开会话标题与对话内容联合搜索面板。 */
+    onOpenSearch: () -> Unit = {},
     onSelectProject: (ProjectItem) -> Unit = {},
     onProjectLongPress: (ProjectItem) -> Unit = {},
     onTogglePinProject: (ProjectItem) -> Unit = {},
@@ -102,66 +95,10 @@ fun SessionPane(
     var picked by remember { mutableStateOf(setOf<String>()) }
     // 折叠态：key = workspace。默认展开（新建好的项目要能立刻看到会话）。
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    var query by remember { mutableStateOf("") }
-
-    val q = query.trim()
-    fun matches(text: String): Boolean = q.isEmpty() || text.contains(q, ignoreCase = true)
-
-    // 内核全局搜索（GET /api/search）：与上面的「会话列表过滤」分开，结果单独成区。
-    val searchScope = rememberCoroutineScope()
-    var globalActive by remember { mutableStateOf(false) }
-    var globalQuery by remember { mutableStateOf("") }
-    var globalLoading by remember { mutableStateOf(false) }
-    var globalError by remember { mutableStateOf<String?>(null) }
-    var globalResults by remember { mutableStateOf<List<KernelApi.SearchResultItem>>(emptyList()) }
-    var globalTotal by remember { mutableStateOf(0) }
-    var globalTruncated by remember { mutableStateOf(false) }
-    var globalSeq by remember { mutableStateOf(0) }
-
-    fun runGlobalSearch() {
-        val keyword = q
-        if (keyword.isEmpty()) return
-        globalActive = true
-        globalQuery = keyword
-        globalLoading = true
-        globalError = null
-        globalSeq += 1
-        val seq = globalSeq
-        searchScope.launch {
-            val api = KernelApi.latest()
-            if (api == null) {
-                if (seq == globalSeq) {
-                    globalLoading = false
-                    globalError = tr("内核未就绪")
-                    globalResults = emptyList()
-                    globalTotal = 0
-                    globalTruncated = false
-                }
-                return@launch
-            }
-            when (val r = api.search(keyword, limit = 40)) {
-                is KernelApi.ApiResult.Ok -> if (seq == globalSeq) {
-                    globalLoading = false
-                    globalError = null
-                    globalResults = r.value.results
-                    globalTotal = r.value.total
-                    globalTruncated = r.value.truncated
-                }
-                is KernelApi.ApiResult.Err -> if (seq == globalSeq) {
-                    globalLoading = false
-                    globalError = r.message
-                    globalResults = emptyList()
-                    globalTotal = 0
-                    globalTruncated = false
-                }
-            }
-        }
-    }
-
     val shownProjects = projects.filterNot { it.archived }
     // 归档会话一律不进侧栏（用户要求归档只留在设置页的归档管理里）
     val visible = sessions.filterNot { it.archived }
-    val pinnedSessions = visible.filter { it.pinned && matches(it.title) }
+    val pinnedSessions = visible.filter { it.pinned }
         .sortedByDescending { it.pinnedAt }
     val projectSpaces = shownProjects.map { it.workspace }.toSet()
     // 不属于任何项目的会话（旧的「独立空间」会话、内核没带上 workspace 的历史）
@@ -204,57 +141,16 @@ fun SessionPane(
             }
         }
 
-        // 导航：只有「对话」是当前页；插件面板与文件管理器分别从外层打开
+        // 导航：对话 / 文件 / 插件 / 搜索；插件面板、文件管理、搜索面板分别从外层打开
         NavRow(label = tr("对话"), glyph = Glyph.ChatBubble, active = true, onClick = null)
         NavRow(label = tr("文件"), glyph = Glyph.Folder, active = false, onClick = onOpenFiles)
         NavRow(label = tr("插件"), glyph = Glyph.Cube, active = false, onClick = onOpenMcp)
+        NavRow(label = tr("搜索"), glyph = Glyph.Search, active = false, onClick = onOpenSearch)
 
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
-
-        // 本地搜索过滤：按标题包含，忽略大小写
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text(tr("过滤会话列表"), style = MaterialTheme.typography.bodySmall) },
-            textStyle = MaterialTheme.typography.bodySmall,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 6.dp),
-        )
-
-        // 本地过滤只认会话标题；跨项目/消息/文件等走内核全局搜索，两者分开展示
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 16.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = tr("列表仅按会话标题过滤"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (globalLoading) tr("正在搜索…") else tr("全局搜索"),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = if (q.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                } else {
-                    Clay
-                },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .noRippleClickable(enabled = q.isNotEmpty()) { runGlobalSearch() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
 
         Row(
             modifier = Modifier
@@ -310,114 +206,6 @@ fun SessionPane(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (globalActive) {
-                item(key = "__global_header__") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = tr("全局搜索结果"),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = Clay,
-                        )
-                        Text(
-                            text = "「$globalQuery」",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!globalLoading && globalError == null) {
-                            Text(
-                                text = if (globalTruncated) {
-                                    trf("显示 {0} / 共 {1} 条", globalResults.size, globalTotal)
-                                } else {
-                                    trf("共 {0} 条", globalTotal)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            text = tr("收起"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Clay,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .noRippleClickable {
-                                    globalActive = false
-                                    globalLoading = false
-                                    globalError = null
-                                    globalResults = emptyList()
-                                    globalTotal = 0
-                                    globalTruncated = false
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                when {
-                    globalLoading -> item(key = "__global_loading__") {
-                        Text(
-                            text = tr("正在搜索…"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        )
-                    }
-                    globalError != null -> item(key = "__global_error__") {
-                        Text(
-                            text = trf("搜索失败：{0}", globalError ?: ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD25757),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        )
-                    }
-                    globalResults.isEmpty() -> item(key = "__global_empty__") {
-                        Text(
-                            text = trf("未找到与「{0}」匹配的内容", globalQuery),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        )
-                    }
-                    else -> items(globalResults, key = { "global-${it.type}-${it.id}" }) { hit ->
-                        GlobalSearchHitRow(
-                            hit = hit,
-                            query = globalQuery,
-                            onClick = {
-                                when (hit.type) {
-                                    "session", "message" -> {
-                                        if (hit.sessionId.isNotBlank()) onSelect(hit.sessionId)
-                                    }
-                                    "project" -> {
-                                        val project = projects.firstOrNull { it.workspace == hit.workspace }
-                                        if (project != null) {
-                                            onSelectProject(project)
-                                        } else if (hit.sessionId.isNotBlank()) {
-                                            onSelect(hit.sessionId)
-                                        }
-                                    }
-                                    "file" -> onOpenFiles()
-                                    "skill", "memory" -> onOpenSettings()
-                                }
-                            },
-                        )
-                    }
-                }
-                item(key = "__global_divider__") {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-            }
             if (!manageMode && pinnedSessions.isNotEmpty()) {
                 item(key = "__pinned_header__") {
                     Row(
@@ -460,12 +248,8 @@ fun SessionPane(
                 }
             }
             shownProjects.forEach { project ->
-                val inProject = visible.filter { it.workspace == project.workspace && matches(it.title) }
+                val inProject = visible.filter { it.workspace == project.workspace }
                 val count = visible.count { it.workspace == project.workspace }
-                // 搜索态：项目名没命中且其下没有命中会话就不占位
-                if (q.isNotEmpty() && !matches(project.name) && inProject.isEmpty()) {
-                    return@forEach
-                }
                 item(key = "project-${project.workspace}") {
                     ProjectRow(
                         project = project,
@@ -482,8 +266,7 @@ fun SessionPane(
                         onMenu = { onProjectLongPress(project) },
                     )
                 }
-                // 搜索时强制展开，否则结果被折叠状态藏起来
-                if (q.isNotEmpty() || !(collapsed[project.workspace] ?: false)) {
+                if (!(collapsed[project.workspace] ?: false)) {
                     items(inProject, key = { "session-${it.id}" }) { session ->
                         SessionRow(
                             session = session,
@@ -510,7 +293,7 @@ fun SessionPane(
             }
 
             // 没有项目归属的会话：单独一组，避免它们从侧栏消失
-            val looseShown = loose.filter { matches(it.title) }
+            val looseShown = loose
             if (looseShown.isNotEmpty()) {
                 item(key = "__loose_header__") {
                     Text(
@@ -544,7 +327,7 @@ fun SessionPane(
                 }
             }
 
-            if (shownProjects.isEmpty() && looseShown.isEmpty() && q.isEmpty()) {
+            if (shownProjects.isEmpty() && looseShown.isEmpty()) {
                 item(key = "__empty__") {
                     Text(
                         text = tr("还没有项目。点右上角「新建项目」选一个工作区开始。"),
@@ -568,119 +351,6 @@ fun SessionPane(
             },
         )
     }
-}
-
-@Composable
-private fun GlobalSearchHitRow(
-    hit: KernelApi.SearchResultItem,
-    query: String,
-    onClick: () -> Unit,
-) {
-    val title = hit.title.ifBlank { hit.id }
-    val subtitle = hit.subtitle.ifBlank { hit.workspaceName }
-    val snippet = hit.snippet.takeIf { it.isNotBlank() && it != title }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .noRippleClickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = searchTypeLabel(hit.type),
-                style = MaterialTheme.typography.labelSmall,
-                color = Clay,
-                maxLines = 1,
-            )
-            HighlightedSearchText(
-                text = title,
-                query = query,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (hit.archived == true) {
-                Text(
-                    text = tr("已归档"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (hit.type == "skill" && hit.enabled == false) {
-                Text(
-                    text = tr("已停用"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (subtitle.isNotBlank()) {
-            HighlightedSearchText(
-                text = subtitle,
-                query = query,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (snippet != null) {
-            HighlightedSearchText(
-                text = snippet,
-                query = query,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-                maxLines = 2,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HighlightedSearchText(
-    text: String,
-    query: String,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier,
-    maxLines: Int = 1,
-) {
-    Text(
-        text = buildAnnotatedString {
-            splitHighlightParts(text, query).forEach { part ->
-                if (part.hit) {
-                    withStyle(
-                        SpanStyle(
-                            background = Clay.copy(alpha = 0.22f),
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    ) { append(part.text) }
-                } else {
-                    append(part.text)
-                }
-            }
-        },
-        style = style,
-        color = color,
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-}
-
-private fun searchTypeLabel(type: String): String = when (type) {
-    "project" -> tr("项目")
-    "session" -> tr("会话")
-    "message" -> tr("消息")
-    "memory" -> tr("记忆")
-    "skill" -> tr("技能")
-    "file" -> tr("文件")
-    else -> type
 }
 
 // 导航

@@ -43,6 +43,7 @@ class CapabilityPromptTest {
             "```ui",      // 原生交互卡围栏
             "data-cf-send", // 声明式点击回传
             "```html",    // 网页围栏
+            "```browser", // 拉起内置浏览器围栏
             "[ ▶视频",     // 音视频跳转卡片
             "[ ▶音频",
             "![说明]",    // markdown 图片语法
