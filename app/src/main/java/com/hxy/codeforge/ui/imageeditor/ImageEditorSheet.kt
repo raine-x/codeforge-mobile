@@ -625,15 +625,6 @@ fun ImageEditorDialog(
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
                 title = { Text(tr("保存精修图片")) },
-                text = {
-                    Text(
-                        if (sourceFile != null) {
-                            tr("默认另存为同目录新文件，保留原图；也可覆盖原图或直接装入对话附件。")
-                        } else {
-                            tr("将导出全分辨率精修结果。")
-                        },
-                    )
-                },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (canAttachToChat) {
@@ -1129,7 +1120,7 @@ private fun SelectiveControlPanel(
 
             if (activePt == null) {
                 Text(
-                    text = tr("轻点图片任意位置放置 Snapseed 控制点（按色彩自动贴边划区）"),
+                    text = tr("轻点图片添加控制点"),
                     color = textSecondary,
                     fontSize = 12.sp,
                 )

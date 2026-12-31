@@ -69,9 +69,20 @@ class PhoneMcpServer(
             port = ss.localPort
             serverSocket = ss
             acceptJob = scope.launch {
-                while (!ss.isClosed) {
-                    val socket = runCatching { ss.accept() }.getOrNull() ?: break
-                    scope.launch { handleConnection(socket) }
+                try {
+                    while (!ss.isClosed) {
+                        val socket = runCatching { ss.accept() }.getOrNull() ?: break
+                        scope.launch { handleConnection(socket) }
+                    }
+                } finally {
+                    // 监听线程异常退出时清理失活句柄，确保 isRunning 准确反映状态并在下次 start() 自动重建
+                    synchronized(lock) {
+                        if (serverSocket === ss) {
+                            runCatching { ss.close() }
+                            serverSocket = null
+                            port = -1
+                        }
+                    }
                 }
             }
             return endpoint

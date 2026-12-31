@@ -34,6 +34,29 @@ internal fun appendThinkingSegment(segs: List<MessageSegment>, text: String): Li
     }
 }
 
+/**
+ * 把一个合帧窗口内攒下的流式增量按**到达顺序**合并：相邻且同类型（Delta / Thinking）
+ * 的增量拼成一条，其余事件原样保留、顺序不动。
+ *
+ * 内核对上游每个思考分片各发一帧（每秒几十上百条），逐帧折叠会让界面以同样的频率
+ * 重组；先攒一个窗口再合并，折叠与重组都降到每秒十几次。不同类型之间不合并，
+ * 「思考 → 工具 → 正文」的真实顺序不受影响。
+ */
+internal fun mergeStreamBatch(batch: List<CoreEvent>): List<CoreEvent> {
+    val out = ArrayList<CoreEvent>(batch.size)
+    for (e in batch) {
+        val last = out.lastOrNull()
+        if (last is CoreEvent.Delta && e is CoreEvent.Delta) {
+            out[out.lastIndex] = last.copy(text = last.text + e.text)
+        } else if (last is CoreEvent.Thinking && e is CoreEvent.Thinking) {
+            out[out.lastIndex] = last.copy(text = last.text + e.text)
+        } else {
+            out.add(e)
+        }
+    }
+    return out
+}
+
 /** 工具段按 id 就地更新；没有就追加到末尾（保证「思考-工具-正文」的真实顺序）。 */
 internal fun upsertToolSegment(segs: List<MessageSegment>, call: ToolCall): List<MessageSegment> {
     val at = segs.indexOfFirst { it is MessageSegment.Tool && it.call.id == call.id }

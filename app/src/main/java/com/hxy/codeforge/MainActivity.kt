@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startForegroundService(Intent(this, CoreService::class.java))
+            if (granted && !CoreService.isAppExiting()) CoreService.startKeepAlive(this)
         }
 
     private val vm: ChatViewModel by viewModels()
@@ -52,9 +52,9 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        // CoreService 内部幂等，每次进入前台都确保服务已拉起
+        // CoreService 内部幂等，每次进入前台都确保保活标记与前景服务在线
         if (!CoreService.isAppExiting()) {
-            startForegroundService(Intent(this, CoreService::class.java))
+            CoreService.startKeepAlive(this)
         }
         // 若此前退出主动 requestUnbind 过通知监听，则下次冷启时自动恢复系统绑定（免重复进设置授权）
         if (com.hxy.codeforge.phone.PhoneNotificationService.isEnabledInSettings(this) &&
@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!CoreService.isAppExiting()) {
-            startForegroundService(Intent(this, CoreService::class.java))
+            CoreService.startKeepAlive(this)
         }
     }
 

@@ -214,6 +214,8 @@ data class ScreenSnapshot(
     val truncated: Boolean = false,
     val capturedAtMs: Long = System.currentTimeMillis(),
     val windowCount: Int = 1,
+    /** 命中 L1 短缓存时为缓存年龄（毫秒）；-1 表示本次新鲜采集。 */
+    val cachedAgeMs: Long = -1L,
 )
 
 /** 可选视觉模型配置（来自内核当前模型 + 供应商密钥，仅用于辅助 screen_analyze）。 */

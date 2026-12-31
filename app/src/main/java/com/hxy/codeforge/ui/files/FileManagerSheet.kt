@@ -580,7 +580,7 @@ fun FileManagerSheet(
                         showNewFolder = true
                     }
                 } else if (selectedRoot == FileRootKey.CACHE) {
-                    ToolChip(tr("一键清空暂存与缓存"), enabled = !busy, accent = true) {
+                    ToolChip(tr("清空暂存与缓存"), enabled = !busy, accent = true) {
                         showClearCacheConfirm = true
                     }
                 } else {
@@ -760,7 +760,7 @@ fun FileManagerSheet(
                         }
                     } else {
                         if (entry.name.isImagePath() && !isSvgPathOrDataUri(entry.name)) {
-                            DialogActionRow(tr("图片精修（划区调色 / 裁剪）"), Glyph.Edit) {
+                            DialogActionRow(tr("图片精修"), Glyph.Edit) {
                                 val file = entry.file
                                 actionTarget = null
                                 editingImageFile = file
@@ -780,7 +780,7 @@ fun FileManagerSheet(
                                 }
                             }
                         }
-                        DialogActionRow(tr("用系统应用打开 / 播放"), Glyph.Share) {
+                        DialogActionRow(tr("外部应用打开"), Glyph.Share) {
                             actionTarget = null
                             launchMediaUri(context, entry.file.absolutePath, activeWorkspaceRoot)
                         }

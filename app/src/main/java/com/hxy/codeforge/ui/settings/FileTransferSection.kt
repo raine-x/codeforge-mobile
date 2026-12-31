@@ -147,9 +147,9 @@ fun FileTransferSection(
         )
 
         // 浏览与导出单文件/任意目录（复用统一文件管理器）
-        TransferTitle(tr("浏览与导出文件（统一文件管理器）"))
+        TransferTitle(tr("文件管理器"))
         Text(
-            text = tr("按真实目录层级浏览全部文件（支持搜索、预览、单文件导出与目录打包导出），不受文件数量限制。"),
+            text = tr("浏览、搜索、预览与导出工作区文件"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -176,7 +176,7 @@ fun FileTransferSection(
         // 导入到默认工作区
         TransferTitle(tr("导入文件到默认工作区"))
         Text(
-            text = tr("从系统选择器挑一个文件，复制进默认工作区（未选项目时内核会话的落点），对话里可以直接引用。"),
+            text = tr("导入文件至默认工作区"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -219,9 +219,9 @@ fun FileTransferSection(
         )
 
         // 整目录一键打包导出
-        TransferTitle(tr("一键打包导出工作区"))
+        TransferTitle(tr("打包导出工作区"))
         Text(
-            text = tr("把默认工作区或当前项目整体打包成 zip 复制到 Download/CodeForge/。"),
+            text = tr("导出为 zip 至 Download/CodeForge/"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),

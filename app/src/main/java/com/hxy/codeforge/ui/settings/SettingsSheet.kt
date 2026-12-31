@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -92,6 +93,7 @@ import com.hxy.codeforge.ui.refreshProviderDetails
 import com.hxy.codeforge.ui.saveModel
 import com.hxy.codeforge.ui.saveProvider
 import com.hxy.codeforge.ui.theme.Clay
+import com.hxy.codeforge.ui.theme.LocalBaseColorScheme
 import com.hxy.codeforge.ui.unarchive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -153,6 +155,13 @@ fun SettingsSheet(
     // 提升「模型服务」的子页层级到设置顶层：让系统返回键和顶栏返回键能逐级退回，而不是直接关掉整个设置
     var modelSub by rememberSaveable { mutableStateOf<String?>(null) }
     var modelReturnSub by rememberSaveable { mutableStateOf<String?>(null) }
+    // 外观页支持「实景透视」：临时收为半屏无遮罩底部弹层，上方直接露出真实聊天页背景供 60fps 实时调参
+    var appearanceLivePeek by remember { mutableStateOf(false) }
+    LaunchedEffect(page) {
+        if (page != "appearance" && appearanceLivePeek) {
+            appearanceLivePeek = false
+        }
+    }
 
     fun stepBack() {
         if (page == "model" && modelSub != null) {
@@ -167,14 +176,17 @@ fun SettingsSheet(
                 }
             }
         } else {
+            appearanceLivePeek = false
             page = page?.let { PARENT_PAGE[it] }
             modelSub = null
             modelReturnSub = null
         }
     }
 
-    // 竖屏（高大于宽，不论手机或平板）设置全屏展开；横屏平板布局保持底部弹层形态
-    val portraitFullScreen = !isLandscape()
+    val peekMode = page == "appearance" && appearanceLivePeek
+    // 竖屏（高大于宽，不论手机或平板）设置全屏展开；横屏或「实景透视」时保持底部弹层形态
+    val portraitFullScreen = !isLandscape() && !peekMode
+    val baseScheme = LocalBaseColorScheme.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -185,7 +197,8 @@ fun SettingsSheet(
         } else {
             RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         },
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+        containerColor = baseScheme.surface.copy(alpha = 1f),
+        scrimColor = if (peekMode) androidx.compose.ui.graphics.Color.Transparent else BottomSheetDefaults.ScrimColor,
         dragHandle = if (portraitFullScreen) null else ({ BottomSheetDefaults.DragHandle() }),
         contentWindowInsets = if (portraitFullScreen) {
             { WindowInsets.safeDrawing }
@@ -195,11 +208,17 @@ fun SettingsSheet(
         // 在任意子页内禁止 Dialog 默认的「按返回键直接关闭整张弹层」，把返回权交给下方的 BackHandler
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == null),
     ) {
+        // 设置弹层固定使用未经背景文字色覆写的原始浅/深配色，确保调文字颜色或亮度时设置页自身始终清晰不变色
+        MaterialTheme(colorScheme = baseScheme) {
         SyncDialogStatusBar()
         BackHandler(enabled = page != null) { stepBack() }
 
         Column(
-            modifier = if (portraitFullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+            modifier = when {
+                peekMode -> Modifier.fillMaxWidth().fillMaxHeight(0.52f)
+                portraitFullScreen -> Modifier.fillMaxSize()
+                else -> Modifier.fillMaxWidth()
+            },
         ) {
             val pageTitle = PAGE_TITLES[page]
             Row(
@@ -258,7 +277,7 @@ fun SettingsSheet(
                     horizontalSlide(forward)
                 },
                 label = "settings-page",
-                modifier = if (portraitFullScreen) {
+                modifier = if (portraitFullScreen || peekMode) {
                     Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -275,6 +294,12 @@ fun SettingsSheet(
                             modelReturnSub = returnTo
                             modelSub = next
                         },
+                    )
+                } else if (currentPage == "appearance") {
+                    AppearancePage(
+                        livePeek = appearanceLivePeek,
+                        boundedHeight = portraitFullScreen || peekMode,
+                        onToggleLivePeek = { appearanceLivePeek = !appearanceLivePeek },
                     )
                 } else {
                     Column(
@@ -317,7 +342,7 @@ fun SettingsSheet(
                                     Triple("plugins", tr("内置插件"), tr("开关与用途说明")),
                                     Triple("mcp", tr("MCP 服务"), tr("外部 MCP 的增删与开关")),
                                     Triple("phone", tr("手机操控"), tr("总开关、权限、能力、黑名单、确认与产物")),
-                                    Triple("netinspect", tr("流量只读分析"), tr("内置只读网络分析：排除本软件、自动脱敏、AI 实时诊断")),
+                                    Triple("netinspect", tr("流量只读分析"), tr("只读抓包与 AI 诊断")),
                                 ),
                                 onOpen = { page = it },
                             )
@@ -338,7 +363,6 @@ fun SettingsSheet(
                             )
                             "about" -> AboutUpdateSection(onOpenDiagnostics = { page = "diag" })
                             "language" -> LanguageSection()
-                            "appearance" -> AppearanceSection()
                             "memory" -> MemorySection(vm)
                             "skills" -> SkillsSection(vm)
                             "plugins" -> BuiltinPluginsSection(vm)
@@ -356,6 +380,7 @@ fun SettingsSheet(
                     }
                 }
             }
+        }
         }
     }
 
@@ -539,12 +564,6 @@ private fun SettingsHome(
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.error,
                 )
-                Text(
-                    text = tr("停止内核与服务并结束当前进程"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.78f),
-                    modifier = Modifier.padding(top = 2.dp),
-                )
             }
             Text(
                 text = "›",
@@ -559,12 +578,6 @@ private fun SettingsHome(
 private fun LanguageSection() {
     val selected = AppSettings.language.value
     SectionTitle(tr("界面语言"))
-    Text(
-        text = tr("仅切换应用界面显示语言，不改变 AI 对话回复、技能提示词与内核协议。"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 12.dp),
-    )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         UiLanguage.entries.forEach { lang ->
             val active = lang == selected
@@ -609,264 +622,7 @@ private tailrec fun Context.findActivity(): android.app.Activity? = when (this) 
     else -> null
 }
 
-// 外观
-
-/**
- * 外观与交互。
- *
- * 这里的值只落到 [AppSettings]（持久化），真正的绘制在聊天页：
- * 输入框外观由 Composer 读 `inputBoxStyle`，背景图/模糊/亮度与文字颜色由
- * AppRoot 的根容器读。壳侧**不调**内核 `/api/appearance` —— 那是网页端
- * CSS 变量的入口，原生主题不需要绕一圈。
- */
-@Composable
-private fun AppearanceSection() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var copyError by remember { mutableStateOf<String?>(null) }
-
-    // 输入框外观
-    SectionTitle(tr("输入框外观"))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            "default" to tr("默认"),
-            "black" to tr("黑色"),
-            "white" to tr("白色"),
-            "clear" to tr("透明"),
-        ).forEach { (id, label) ->
-            ChoiceChip(label, AppSettings.inputBoxStyle.value == id) {
-                AppSettings.setInputBoxStyle(id)
-            }
-        }
-    }
-    Text(
-        text = tr("「默认」跟随主题；透明会露出背景图。样式在聊天页的输入卡上生效。"),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(vertical = 14.dp),
-    )
-
-    // 背景图
-    SectionTitle(tr("背景图"))
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val path = copyBackgroundImage(context, uri)
-                if (path != null) {
-                    AppSettings.setBackgroundImage(path)
-                    copyError = null
-                } else {
-                    // 相册给的 uri 可能读不了（云端图片/权限），不能让用户以为选上了
-                    copyError = tr("读取所选图片失败，换一张本地图片试试")
-                }
-            }
-        }
-    }
-    val bgPath = AppSettings.backgroundImagePath.value
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = if (bgPath.isBlank()) {
-                tr("未设置（默认纯色背景）")
-            } else {
-                trf("当前：{0}", bgPath.substringAfterLast('/'))
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        SmallPill(tr("选择图片")) {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
-        if (bgPath.isNotBlank()) {
-            SmallPill(tr("清除")) {
-                AppSettings.setBackgroundImage("")
-                runCatching { java.io.File(bgPath).delete() }
-            }
-        }
-    }
-    copyError?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-
-    // 模糊 / 亮度
-    var blur by remember { mutableFloatStateOf(AppSettings.backgroundBlur.intValue.toFloat()) }
-    Text(
-        text = trf("背景模糊：{0} dp", blur.roundToInt()),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(top = 12.dp),
-    )
-    Slider(
-        value = blur,
-        onValueChange = { blur = it },
-        // 拖拽期间只改本地值，松手才落盘 —— 每一帧都写 prefs 会白刷一串磁盘 IO
-        onValueChangeFinished = { AppSettings.setBackgroundBlur(blur.roundToInt()) },
-        valueRange = 0f..AppSettings.BACKGROUND_BLUR_MAX.toFloat(),
-        steps = AppSettings.BACKGROUND_BLUR_MAX - 1,
-    )
-
-    var brightness by remember {
-        mutableFloatStateOf(AppSettings.backgroundBrightness.intValue.toFloat())
-    }
-    Text(
-        text = trf("背景亮度：{0}%", brightness.roundToInt()),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    Slider(
-        value = brightness,
-        onValueChange = { brightness = it },
-        onValueChangeFinished = { AppSettings.setBackgroundBrightness(brightness.roundToInt()) },
-        valueRange = AppSettings.BACKGROUND_BRIGHTNESS_MIN.toFloat()..AppSettings.BACKGROUND_BRIGHTNESS_MAX.toFloat(),
-        steps = AppSettings.BACKGROUND_BRIGHTNESS_MAX - AppSettings.BACKGROUND_BRIGHTNESS_MIN - 1,
-    )
-
-    // 文字颜色
-    SectionTitle(tr("文字颜色"))
-    val colorOverride = AppSettings.textColorOverride.value
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("" to tr("自动"), "#1F1E1C" to tr("深色"), "#FAF7F0" to tr("浅色")).forEach { (id, label) ->
-            ChoiceChip(label, colorOverride == id) { AppSettings.setTextColorOverride(id) }
-        }
-    }
-    Text(
-        text = tr("「自动」按背景亮度决定黑/白；手动设置优先级更高。"),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-    var hexDraft by remember(colorOverride) {
-        mutableStateOf(colorOverride)
-    }
-    OutlinedTextField(
-        value = hexDraft,
-        onValueChange = { raw ->
-            val v = raw.filter { it == '#' || it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }.take(7)
-            hexDraft = v
-            // 合法才写回；半截输入不落盘，避免把主题刷成随机色
-            if (v.matches(Regex("^#[0-9A-Fa-f]{6}$"))) AppSettings.setTextColorOverride(v)
-        },
-        label = { Text(tr("自定义颜色（#RRGGBB，留空=自动）")) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-    )
-
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(vertical = 14.dp),
-    )
-
-    // 系统状态栏
-    // 默认关闭（= 隐藏状态栏）：聊天页要的是整屏，状态栏那条会把顶栏往下压。
-    // 真正的 show/hide 在 MainActivity 的 WindowInsetsController 里做，
-    // 这里只落持久化值；隐藏后 safeDrawing 顶 inset 自动变 0，布局不用跟着改。
-    SectionTitle(tr("系统状态栏"))
-    val showStatusBar = AppSettings.showStatusBar.value
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { AppSettings.setShowStatusBar(!showStatusBar) }
-            .padding(vertical = 12.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = tr("显示系统状态栏"),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = tr("关闭后 app 内容顶到屏幕最上方"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Switch(
-            checked = showStatusBar,
-            onCheckedChange = { AppSettings.setShowStatusBar(it) },
-            colors = SwitchDefaults.colors(checkedTrackColor = Clay),
-        )
-    }
-
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(vertical = 14.dp),
-    )
-
-    // 横屏旋转
-    SectionTitle(tr("横屏旋转"))
-    val rotateEnabled = AppSettings.rotateWithDevice.value
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { AppSettings.setRotateWithDevice(!rotateEnabled) }
-            .padding(vertical = 12.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = tr("横持时旋转界面"),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = tr("开启后跟随系统方向自动旋转（竖屏手机布局、横屏平板布局）；关闭后锁定竖屏"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Switch(
-            checked = rotateEnabled,
-            onCheckedChange = { AppSettings.setRotateWithDevice(it) },
-            colors = SwitchDefaults.colors(checkedTrackColor = Clay),
-        )
-    }
-}
-
-/**
- * 把相册选的图复制到应用私有目录。
- *
- * 不保存 content:// —— Photo Picker 给的临时读权限进程死后就失效，
- * 下次启动背景会白屏。落地成一个固定文件名，旧图顺手删掉。
- */
-private suspend fun copyBackgroundImage(context: Context, uri: Uri): String? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val dir = java.io.File(context.filesDir, "appearance").apply { mkdirs() }
-            val ext = when (context.contentResolver.getType(uri)) {
-                "image/png" -> "png"
-                "image/webp" -> "webp"
-                else -> "jpg"
-            }
-            val target = java.io.File(dir, "background.$ext")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { out -> input.copyTo(out) }
-            } ?: return@runCatching null
-            // 旧背景（换过扩展名会留下另一个文件）在写入成功后再删
-            dir.listFiles()?.forEach { if (it != target) it.delete() }
-            target.absolutePath
-        }.getOrNull()
-    }
+// 外观页已抽离至独立文件 AppearanceSection.kt（含高清预览、实景透视与 HSV 选色圆盘）
 
 // 归档
 
@@ -1029,7 +785,7 @@ private fun VoiceSection(context: Context) {
     SectionTitle(tr("语音输入"))
 
     Text(
-        text = tr("语音输入只走云端识别：请在下方启用并填入 API Key（需自备），由云端完成转写。"),
+        text = tr("需自备云端语音 API Key。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 10.dp),
@@ -1111,12 +867,6 @@ private fun VoiceSection(context: Context) {
                 text = tr("启用云端语音识别"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = tr("开启且填好 Key 后，语音优先走云端转写"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
             )
         }
         Switch(
@@ -1203,15 +953,9 @@ private fun VoiceSection(context: Context) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = tr("过滤情感标记（🎼😼 等）"),
+                text = tr("过滤情感标记"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = tr("去掉 SenseVoice 插进正文的符号，只留文字"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
             )
         }
         Switch(
@@ -1227,10 +971,10 @@ private fun VoiceSection(context: Context) {
     val readyNow = cloudEnabled && AppSettings.sttCloudApiKey.value.isNotBlank()
     Text(
         text = when {
-            readyNow -> tr("当前状态：已就绪并实时生效，回到聊天页即可直接使用")
-            !cloudEnabled && keyDraft.isNotBlank() -> tr("当前状态：已填 Key，开启开关或点下方保存即可立即生效")
-            !cloudEnabled -> tr("当前状态：未启用，请打开开关并填入 API Key")
-            else -> tr("当前状态：已开启，请填写 API Key")
+            readyNow -> tr("已就绪")
+            !cloudEnabled && keyDraft.isNotBlank() -> tr("待开启")
+            !cloudEnabled -> tr("未启用")
+            else -> tr("待填写 API Key")
         },
         style = MaterialTheme.typography.labelSmall,
         color = if (readyNow) Clay else MaterialTheme.colorScheme.onSurfaceVariant,

@@ -164,7 +164,7 @@ internal fun NetInspectSection(
                     color = if (state.running) Clay else MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = tr("内置只读能力：强制排除本软件与黑名单，仅观测 DNS / TLS SNI / 明文 HTTP 元数据与延迟，不篡改报文、不绕过加密，敏感头自动脱敏。"),
+                    text = tr("仅只读记录元数据，自动排除本软件并脱敏。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -225,11 +225,6 @@ internal fun NetInspectSection(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (batteryIgnored) Clay else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = tr("点击申请忽略电池优化，切换至其他应用时持续稳定抓包"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (!batteryIgnored) {
@@ -378,7 +373,7 @@ internal fun NetInspectSection(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = tr("开启后每 12 秒自动将新增流量增量推送给当前会话 AI 分析"),
+                text = tr("自动增量分析新增流量"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -526,7 +521,7 @@ internal fun NetInspectSection(
 
     if (filtered.isEmpty()) {
         Text(
-            text = tr("暂无流量记录。启动后切到其他应用操作，这里会实时展示只读元数据与本地异常检测结果。"),
+            text = tr("暂无流量记录"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),

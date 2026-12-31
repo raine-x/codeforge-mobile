@@ -219,7 +219,7 @@ fun NewProjectPanel(
                 }
 
                 Text(
-                    text = tr("不选文件夹时，应用会在私有目录里自动建一个专属工作区。项目按工作区分组；切换项目不会中断其它项目里正在跑的会话。"),
+                    text = tr("留空自动创建工作区，切换项目不中断后台会话。"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

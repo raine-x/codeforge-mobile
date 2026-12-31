@@ -115,6 +115,7 @@ object PhoneControlPrefs {
     fun setExcludedPackages(context: Context, packages: Set<String>) {
         val sp = requirePrefs(context) ?: return
         sp.edit().putStringSet(KEY_EXCLUDED, packages.toSet()).apply()
+        PhoneScope.invalidateBlockedCache()
         _config.value = readConfig(sp)
     }
 
@@ -123,6 +124,7 @@ object PhoneControlPrefs {
         val current = sp.getStringSet(KEY_EXCLUDED, emptySet()).orEmpty().toMutableSet()
         if (excluded) current.add(pkg) else current.remove(pkg)
         sp.edit().putStringSet(KEY_EXCLUDED, current).apply()
+        PhoneScope.invalidateBlockedCache()
         _config.value = readConfig(sp)
     }
 

@@ -1886,7 +1886,7 @@ private fun IncomingShareDialog(
                         enabled = !share.busy,
                         onClick = onImportOnly,
                     ) {
-                        Text(tr("一键透传"), color = Clay)
+                        Text(tr("透传"), color = Clay)
                     }
                 }
             }

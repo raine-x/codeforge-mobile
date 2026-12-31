@@ -264,4 +264,44 @@ class PhonePolicyAndControlTest {
             PhoneTaskController.prepareForTurn("")
         }
     }
+
+    @Test
+    fun `steer during phone turn keeps authorization and retargets task`() {
+        try {
+            PhoneTaskController.activateForPhoneTurn("@phone 打开京东")
+            PhoneTaskController.beginAction("ui_click", "点击搜索框", "京东")
+            // send() 在运行中收到转向文本时不再走 prepareForTurn：必须保留显式手机态与 @phone 授权文本
+            PhoneTaskController.applySteer("改成点第二家店")
+
+            val st = PhoneTaskController.state.value
+            assertEquals(PhoneTaskStatus.RUNNING, st.status)
+            assertTrue(PhoneTaskController.isExplicitPhoneTurn())
+            assertFalse(PhoneTaskController.isTurnCompleted())
+            assertTrue(PhoneTaskController.currentTurnPrompt().contains("@phone 打开京东"))
+            assertTrue(PhoneTaskController.currentTurnPrompt().contains("改成点第二家店"))
+            assertTrue(st.currentTask.contains("第二家店"))
+
+            // 普通回合内的转向不得点亮手机操控
+            PhoneTaskController.prepareForTurn("帮我写一段快速排序")
+            PhoneTaskController.applySteer("顺便解释一下时间复杂度")
+            assertFalse(PhoneTaskController.isExplicitPhoneTurn())
+            assertEquals(PhoneTaskStatus.IDLE, PhoneTaskController.state.value.status)
+            assertTrue(PhoneTaskController.currentTurnPrompt().contains("时间复杂度"))
+
+            // 转向里带 @phone 可以把普通回合点亮成手机操控
+            PhoneTaskController.prepareForTurn("帮我写一段快速排序")
+            PhoneTaskController.applySteer("@phone 打开设置")
+            assertTrue(PhoneTaskController.isExplicitPhoneTurn())
+            assertEquals(PhoneTaskStatus.RUNNING, PhoneTaskController.state.value.status)
+
+            // 已宣告完成的回合收到转向后重新放行 phone.* 工具
+            PhoneTaskController.completeByAgent("已完成")
+            assertTrue(PhoneTaskController.isTurnCompleted())
+            PhoneTaskController.applySteer("改成查一下电量")
+            assertFalse(PhoneTaskController.isTurnCompleted())
+        } finally {
+            PhoneTaskController.prepareForTurn("")
+            PhoneTaskController.clearHistory()
+        }
+    }
 }

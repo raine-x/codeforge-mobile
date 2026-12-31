@@ -255,11 +255,6 @@ fun McpSidebarPanel(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = tr("下载前强制校验 SHA-256 与权限声明，可选能力按需安装。"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                             Box(
                                 modifier = Modifier
@@ -418,7 +413,7 @@ fun McpSidebarPanel(
         ) {
             item(key = "__hint__") {
                 Text(
-                    text = tr("支持导入 .cfplugin 插件包（可执行工具 + 纯文本技能），或直接手动接入 MCP 服务。"),
+                    text = tr("支持 .cfplugin 插件包与 MCP 服务"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -507,7 +502,7 @@ fun McpSidebarPanel(
             item(key = "__header_installed__") {
                 GroupSectionHeader(
                     title = trf("已安装插件包（{0}）", installedPlugins.size),
-                    subtitle = tr("包含可执行工具包与纯文本技能包，点行查看权限、密钥与工具详情"),
+                    subtitle = "",
                 )
             }
 
@@ -535,7 +530,7 @@ fun McpSidebarPanel(
             item(key = "__header_manual__") {
                 GroupSectionHeader(
                     title = trf("手动添加（{0}）", manualPlugins.size),
-                    subtitle = tr("直接写入内核配置的标准 MCP 服务"),
+                    subtitle = "",
                 )
             }
 
@@ -571,8 +566,8 @@ fun McpSidebarPanel(
             if (builtinPlugins.isNotEmpty()) {
                 item(key = "__header_builtin__") {
                     GroupSectionHeader(
-                        title = trf("内置功能（{0} · 只读）", builtinPlugins.size),
-                        subtitle = tr("编译进内核的原生模式，可在「设置 → 内置插件」中启停"),
+                        title = trf("内置（{0}）", builtinPlugins.size),
+                        subtitle = tr("可在设置 → 内置插件中启停"),
                     )
                 }
                 items(builtinPlugins, key = { "builtin-${it.id}" }) { bp ->

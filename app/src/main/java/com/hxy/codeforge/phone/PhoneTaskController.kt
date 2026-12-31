@@ -27,6 +27,9 @@ import java.util.UUID
 object PhoneTaskController {
 
     private const val MAX_STEPS = 200
+
+    /** 本轮授权判定所看 prompt 的长度上限，避免多轮 steer 无限拼接。 */
+    private const val MAX_PROMPT_CHARS = 4000
     private const val CHANNEL_ID = "phone_task_control_v2"
     private const val NOTIF_ID = 4001
     private const val NOTIF_TAG = "phone_task"
@@ -195,6 +198,60 @@ object PhoneTaskController {
             )
         }
         syncNotificationIfNeeded(force = true)
+    }
+
+    /**
+     * 运行中转向：内核把 steer 并入当前轮次时，壳侧同步手机操控授权上下文与任务目标。
+     *
+     * 这里不能走 [prepareForTurn]：那会把进行中的任务重置成 IDLE 并清掉 `explicitPhoneTurn`，
+     * 内核下一轮调用 phone.* 工具就会被 checkTurnAllowed 的意图判定拒掉。
+     */
+    fun applySteer(text: String) {
+        val steer = text.trim()
+        if (steer.isEmpty()) return
+        val explicit = isExplicitPhoneTrigger(steer)
+        // 授权判定依据整轮文本：只保留转向新文本会丢掉原任务里的 @phone / 动宾指令。
+        currentTurnPrompt = buildString {
+            if (currentTurnPrompt.isNotBlank()) {
+                append(currentTurnPrompt)
+                append('\n')
+            }
+            append(steer)
+        }.take(MAX_PROMPT_CHARS)
+        turnCompleted = false
+        var shouldNotify = false
+        var badgeNeeded = false
+        synchronized(lock) {
+            val st = _state.value
+            val phoneActive = st.status == PhoneTaskStatus.RUNNING || st.status == PhoneTaskStatus.PAUSED
+            // 显式 @phone 的转向可把普通回合或已停止的任务重新点亮成手机操控态。
+            val activateNow = explicit && !phoneActive
+            if (explicit || phoneActive) {
+                explicitPhoneTurn = true
+            }
+            if (activateNow) noticeSeq++
+            val nextStatus = if (activateNow) PhoneTaskStatus.RUNNING else st.status
+            _state.value = st.copy(
+                status = nextStatus,
+                currentTask = if (explicit || phoneActive) steer.take(120) else st.currentTask,
+                currentAction = if (phoneActive || activateNow) "转向：${steer.take(40)}" else st.currentAction,
+                thinkingPreview = if (activateNow) "" else st.thinkingPreview,
+                startupNotice = if (activateNow) STARTUP_HINT_TEXT else st.startupNotice,
+                startupNoticeNonce = if (activateNow) noticeSeq else st.startupNoticeNonce,
+                lastResult = "已收到转向指令：${steer.take(120)}",
+                lastResultError = false,
+                stepCount = if (activateNow) 0 else st.stepCount,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            shouldNotify = phoneActive || activateNow
+            badgeNeeded = phoneActive
+        }
+        if (shouldNotify) {
+            syncNotificationIfNeeded(force = true)
+        }
+        if (badgeNeeded) {
+            PhoneObservationService.active?.showOverlayBadge("已收到转向指令", isError = false)
+        }
     }
 
     /** 标记新动作开始并激活 RUNNING 状态。 */

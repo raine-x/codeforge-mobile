@@ -1,5 +1,7 @@
 package com.hxy.codeforge.core
 
+import com.hxy.codeforge.ui.chat.ThinkingLevel
+import com.hxy.codeforge.ui.settings.migrateThinkingLevelIndex
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,5 +82,67 @@ class CoreFramesNewFramesTest {
         val hidden = buildUserMessage("s1", "你好", emptyList(), MessageOptions(phoneTools = emptyList()))
         assertTrue(hidden.has("phone_tools"))
         assertEquals(0, hidden.getJSONArray("phone_tools").length())
+    }
+
+    @Test
+    fun `thinking spec 解析对象 steps 并按规格解析关闭档`() {
+        val spec = parseThinkingSpec(
+            """{"thinking":{"mode":"steps","steps":[{"value":"disable","label":"Disable"},{"value":"low","label":"Low"},{"value":"high","label":"High"}],"default":"high"}}""",
+        )
+        assertEquals("steps", spec.mode)
+        assertEquals(listOf("disable", "low", "high"), spec.steps)
+        assertEquals("high", spec.default)
+
+        assertEquals("disable", resolveThinkingWire("disable", spec))
+        assertEquals("low", resolveThinkingWire("low", spec))
+        // 当前模型规格里没有的档位不下发，避免覆盖成内核无法识别的值
+        assertEquals("", resolveThinkingWire("max", spec))
+        // 模型不支持思考不下发
+        assertEquals("", resolveThinkingWire("disable", KernelApi.ThinkingSpec(mode = "none")))
+        // range（Anthropic）：关闭档直传 disable（内核转成 thinking.type=disabled），其余档位直传（内核映射预算）
+        val rangeSpec = KernelApi.ThinkingSpec(mode = "range", min = 0, max = 16384, step = 512)
+        assertEquals("disable", resolveThinkingWire("disable", rangeSpec))
+        assertEquals("high", resolveThinkingWire("high", rangeSpec))
+        // steps 规格缺少 disable 时优先用 none；两者都没有也绝不能落成不下发（否则 DeepSeek V4 默认开启思考）
+        val noDisable = KernelApi.ThinkingSpec(mode = "steps", steps = listOf("none", "low", "high"))
+        assertEquals("none", resolveThinkingWire("disable", noDisable))
+        assertEquals("disable", resolveThinkingWire("disable", KernelApi.ThinkingSpec(mode = "steps", steps = listOf("low", "high"))))
+        assertEquals("disable", resolveThinkingWire("disable", KernelApi.ThinkingSpec(mode = "steps")))
+        // 规格尚未拉到：按档位原值兜底
+        assertEquals("disable", resolveThinkingWire("disable", null))
+    }
+
+    @Test
+    fun `思考强度关闭档与旧索引迁移`() {
+        assertEquals("disable", ThinkingLevel.Off.wire)
+        assertEquals("high", ThinkingLevel.fromIndex(ThinkingLevel.DEFAULT_INDEX).wire)
+        assertEquals(ThinkingLevel.Off, ThinkingLevel.entries[0])
+        assertEquals(ThinkingLevel.Max, ThinkingLevel.entries.last())
+        assertEquals(ThinkingLevel.High, ThinkingLevel.fromIndex(999))
+        // 旧 5 档索引 0..4（低…最高）迁移后整体右移一位
+        assertEquals(1, migrateThinkingLevelIndex(0, migratedV2 = false))
+        assertEquals(3, migrateThinkingLevelIndex(2, migratedV2 = false))
+        assertEquals(5, migrateThinkingLevelIndex(4, migratedV2 = false))
+        assertEquals(3, migrateThinkingLevelIndex(3, migratedV2 = true))
+        assertEquals(5, migrateThinkingLevelIndex(99, migratedV2 = true))
+    }
+
+    @Test
+    fun `手机操控回合未手动切档时默认关闭思考`() {
+        // @phone 回合 + 用户没手动切过档 → 强制 disable（再经 resolveThinkingWire 解析）
+        val spec = KernelApi.ThinkingSpec(mode = "steps", steps = listOf("disable", "low", "medium", "high", "xhigh", "max"))
+        assertEquals("disable", effectiveThinkingWire("high", selectedByUser = false, phoneTurn = true))
+        assertEquals("disable", resolveThinkingWire(effectiveThinkingWire("high", false, true), spec))
+        // 用户手动切过档位：@phone 回合完全尊重所选
+        assertEquals("high", effectiveThinkingWire("high", selectedByUser = true, phoneTurn = true))
+        assertEquals("low", effectiveThinkingWire("low", selectedByUser = true, phoneTurn = true))
+        // 非手机回合保持默认高
+        assertEquals("high", effectiveThinkingWire("high", selectedByUser = false, phoneTurn = false))
+    }
+
+    @Test
+    fun `buildUserMessage 在关闭思考时下发 disable`() {
+        val off = buildUserMessage("s1", "你好", options = MessageOptions(thinking = ThinkingLevel.Off.wire))
+        assertEquals("disable", off.getString("thinking"))
     }
 }

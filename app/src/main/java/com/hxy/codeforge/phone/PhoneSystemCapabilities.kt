@@ -99,6 +99,38 @@ internal object PhoneSystemCapabilities {
 
     // 应用管理
 
+    // L0 应用元数据缓存：可启动应用索引（包名 + 显示名）TTL 内复用，
+    // 避免每次「打开应用」都全量 queryIntentActivities + loadLabel（quick command 的高频路径）。
+    private data class LaunchableEntry(val pkg: String, val label: String)
+
+    @Volatile
+    private var launchableCachedAtMs: Long = 0L
+    private var launchableCache: List<LaunchableEntry> = emptyList()
+
+    fun invalidateLaunchableCache() {
+        launchableCache = emptyList()
+        launchableCachedAtMs = 0L
+    }
+
+    private fun launchableEntries(context: Context): List<LaunchableEntry> {
+        val now = System.currentTimeMillis()
+        if (launchableCache.isNotEmpty() && isCacheFresh(launchableCachedAtMs, now, APP_META_CACHE_TTL_MS)) {
+            return launchableCache
+        }
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val list = runCatching {
+            pm.queryIntentActivities(intent, 0).mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                val label = ri.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
+                LaunchableEntry(pkg, label)
+            }.distinctBy { it.pkg }
+        }.getOrDefault(emptyList())
+        launchableCache = list
+        launchableCachedAtMs = now
+        return list
+    }
+
     fun listInstalledApps(
         context: Context,
         query: String = "",
@@ -107,10 +139,7 @@ internal object PhoneSystemCapabilities {
     ): JSONObject {
         val pm = context.packageManager
         val blocked = PhoneScope.blockedPackages(context)
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val launchablePkgs = pm.queryIntentActivities(launcherIntent, 0)
-            .mapNotNull { it.activityInfo?.packageName }
-            .toSet()
+        val launchablePkgs = launchableEntries(context).map { it.pkg }.toSet()
 
         val items = pm.getInstalledApplications(0)
             .asSequence()
@@ -177,6 +206,8 @@ internal object PhoneSystemCapabilities {
 
         val starter: Context = PhoneObservationService.active ?: context
         starter.startActivity(launchIntent)
+        // 前台已切换：让控件树快照缓存立即失效，后续观察拿到新应用界面
+        PhoneObservationService.active?.invalidateTreeCache()
         val label = PhoneScope.appLabel(context, targetPkg)
         PhoneObservationService.active?.showOverlayBadge("已打开 $label")
 
@@ -292,18 +323,12 @@ internal object PhoneSystemCapabilities {
     private fun findBestLaunchablePackage(context: Context, query: String): Pair<String, String>? {
         val q = query.trim()
         if (q.isEmpty()) return null
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = pm.queryIntentActivities(intent, 0)
-        val candidates = resolved.mapNotNull { ri ->
-            val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
-            val label = ri.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
-            pkg to label
-        }.distinctBy { it.first }
+        val candidates = launchableEntries(context)
 
-        return candidates.firstOrNull { it.second.equals(q, ignoreCase = true) || it.first.equals(q, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.second.contains(q, ignoreCase = true) }
-            ?: candidates.firstOrNull { it.first.contains(q, ignoreCase = true) }
+        return candidates.firstOrNull { it.label.equals(q, ignoreCase = true) || it.pkg.equals(q, ignoreCase = true) }
+            ?.let { it.pkg to it.label }
+            ?: candidates.firstOrNull { it.label.contains(q, ignoreCase = true) }?.let { it.pkg to it.label }
+            ?: candidates.firstOrNull { it.pkg.contains(q, ignoreCase = true) }?.let { it.pkg to it.label }
     }
 
     /**

@@ -60,6 +60,7 @@ import com.hxy.codeforge.phone.PhoneCapability
 import com.hxy.codeforge.phone.PhoneClickDelayPreset
 import com.hxy.codeforge.phone.PhoneConfirmRule
 import com.hxy.codeforge.phone.PhoneControlPrefs
+import com.hxy.codeforge.phone.PhoneRoutineStore
 import com.hxy.codeforge.phone.PhoneMacroRecorder
 import com.hxy.codeforge.phone.PhoneMcpStatus
 import com.hxy.codeforge.phone.PhoneMediaController
@@ -104,6 +105,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     val taskState by PhoneTaskController.state.collectAsStateWithLifecycle()
     val artifacts by PhoneArtifactStore.artifacts.collectAsStateWithLifecycle()
     val appSkills by PhoneAppSkillStore.skills.collectAsStateWithLifecycle()
+    val routines by PhoneRoutineStore.items.collectAsStateWithLifecycle()
     val recorderState by PhoneMacroRecorder.state.collectAsStateWithLifecycle()
     val mcpStatus by PhoneRuntime.mcpStatus.collectAsStateWithLifecycle()
 
@@ -155,7 +157,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
     // 1. 总开关与权限
     PhoneSectionTitle(tr("总开关与权限"))
     Text(
-        text = tr("开启后，聊天中发送 @phone 即可由 Agent 自主组合调用手机操控与搜索、文件等现有工具。"),
+        text = tr("开启后可在对话中使用 @phone。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
@@ -394,12 +396,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = tr("按模块精确控制模型可调用的手机能力。"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        Spacer(Modifier.weight(1f))
         PillButton(tr("全开"), highlighted = false) {
             PhoneControlPrefs.setAllCapabilities(
                 context,
@@ -472,7 +469,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (config.excludedPackages.isEmpty()) tr("尚未添加禁止操控的应用") else tr("点击标签可快速移出黑名单"),
+                    text = if (config.excludedPackages.isEmpty()) tr("尚未添加禁止操控的应用") else tr("点击移除"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -513,12 +510,6 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
 
     // 5. 确认设置
     PhoneSectionTitle(tr("确认设置"))
-    Text(
-        text = tr("勾选后，模型执行对应高风险操作前会弹窗并推送通知请求你的明确确认。"),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 6.dp),
-    )
     PhoneConfirmRule.entries.forEach { rule ->
         val checked = config.isConfirmationRequired(rule)
         val locked = rule.alwaysRequired
@@ -571,11 +562,6 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = tr("仅向模型暴露命中应用的名称与简介，按需再读取完整步骤，减少探索消耗。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = config.appSkillsEnabled,
@@ -619,11 +605,6 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = tr("观察屏幕时遇到明显的「跳过广告」或青少年提示，自动点掉再返回目标页面。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = config.autoSkipPopups,
@@ -635,7 +616,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         Spacer(Modifier.height(10.dp))
         Text(
-            text = tr("示范录制（手动演示一遍，自动生成可复放技能）"),
+            text = tr("示范录制"),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
@@ -644,7 +625,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
             text = if (recorderState.recording) {
                 trf("录制中：已采集 {0} 步（自动脱敏输入内容）", recorderState.steps.size)
             } else {
-                tr("点击开始后去目标 App 操作一遍，回来点停止即可沉淀为可复放的自定义技能。")
+                tr("开始后操作目标应用，停止即保存为技能。")
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (recorderState.recording) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -694,7 +675,7 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         Spacer(Modifier.height(10.dp))
         val enabledSkillCount = appSkills.count { it.enabled }
         Text(
-            text = trf("已装载 {0} 条技能（启用 {1} 条），支持 .md 与 .yaml。", appSkills.size, enabledSkillCount),
+            text = trf("{0} 条技能（启用 {1}）", appSkills.size, enabledSkillCount),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -716,6 +697,78 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         }
     }
 
+    // 5.6 已学会的操作模板（经验沉淀）
+    Spacer(Modifier.height(12.dp))
+    PhoneSectionTitle(tr("已学会的操作模板"))
+    CardSurface {
+        Text(
+            text = tr("同目标成功 2 次后自动沉淀为可回放模板；连续回放失败 2 次自动降级。"),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (routines.isEmpty()) {
+            Text(
+                text = tr("暂无已学会的操作模板"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            routines.take(12).forEach { r ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = r.goalText.ifBlank { r.goalKey },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = trf(
+                                "{0} · 成功 {1} 次 · 已回放 {2} 次（成功 {3}）",
+                                r.appLabel.ifBlank { r.packageName },
+                                r.successCount,
+                                r.replayCount,
+                                r.replayOkCount,
+                            ) + (if (r.promoted) tr(" · 自动回放中") else tr(" · 待再成功")),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    PillButton(
+                        label = tr("删除"),
+                        highlighted = false,
+                        danger = true,
+                        onClick = { PhoneRoutineStore.delete(r.goalKey) },
+                    )
+                }
+            }
+            if (routines.size > 12) {
+                Text(
+                    text = trf("共 {0} 条，仅显示最近 12 条", routines.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            PillButton(
+                label = tr("清空全部"),
+                highlighted = false,
+                danger = true,
+                onClick = { PhoneRoutineStore.clearAll() },
+            )
+        }
+    }
+
     SectionDivider()
 
     // 6. 操作动画
@@ -727,14 +780,9 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tr("显示屏幕点击过程、四周跑马灯与顶部思考提示"),
+                    text = tr("操作动画与状态提示"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = tr("操控期间展示边界跑马灯、思考过程与开始时的通知栏停止提醒，并回显系统设置结果。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(
@@ -776,14 +824,9 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tr("随机点击延时与拟人按压（防点击失效）"),
+                    text = tr("随机点击延时"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = tr("延长按压时长至 85–175ms 并加入步间随机延时与安全边界微偏移，当无障碍点击无反应时自动补发真实触摸手势。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(
@@ -818,11 +861,6 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = tr("操控完成或输出对比结果时，若当前停留在外部 App，自动切回 CodeForge 前台展示结果。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = config.autoReturnToAppOnFinish,
@@ -840,11 +878,6 @@ internal fun PhoneControlSettings(vm: ChatViewModel) {
                     text = tr("回合结束自动停止操控"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = tr("对话回合完成时自动停止任务态并收起屏幕跑马灯、思考提示与常驻通知。"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(

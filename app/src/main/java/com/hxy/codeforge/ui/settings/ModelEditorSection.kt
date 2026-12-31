@@ -221,11 +221,6 @@ fun ModelEditorSection(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = tr("关闭后可给这条模型单独指定上游地址、协议与密钥"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = inherit,
@@ -302,16 +297,14 @@ fun ModelEditorSection(
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
-            Text(
-                text = when {
-                    inherit -> tr("当前整条继承供应商的地址与密钥 —— 这里填的值不会提交，关掉上面的开关才保存到本模型。")
-                    initial.keySet -> tr("库里已有密钥：留空沿用旧值，填写则覆盖。")
-                    else -> tr("密钥只写进应用私有目录里的内核配置，不会上传。")
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            if (inherit || initial.keySet) {
+                Text(
+                    text = if (inherit) tr("当前继承供应商配置。") else tr("库里已有密钥：留空沿用旧值，填写则覆盖。"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
 
         HorizontalDivider(

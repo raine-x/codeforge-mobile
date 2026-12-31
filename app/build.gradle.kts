@@ -24,8 +24,8 @@ android {
         // targetSdk 28 允许在私有目录直接 exec 二进制与 proot，同时保留高版本系统适配
         targetSdk = 28
         testInstrumentationRunner = "com.hxy.codeforge.phone.PhoneSmokeRunner"
-        versionCode = 24
-        versionName = "2.0.21"
+        versionCode = 27
+        versionName = "2.0.24"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

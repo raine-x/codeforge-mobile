@@ -115,8 +115,9 @@ internal fun ChatViewModel.refreshKernelSummaries() {
             is KernelApi.ApiResult.Err -> Unit
         }
         when (val r = a.getThinkingSpec()) {
-            is KernelApi.ApiResult.Ok ->
-                if (r.value.steps.isNotEmpty()) _state.update { it.copy(thinkingSteps = r.value.steps) }
+            is KernelApi.ApiResult.Ok -> _state.update {
+                it.copy(thinkingSpec = r.value, thinkingSteps = r.value.steps)
+            }
             is KernelApi.ApiResult.Err -> Unit
         }
         // 权限初始态以内核实际策略为准

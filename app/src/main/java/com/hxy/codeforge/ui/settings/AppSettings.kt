@@ -61,6 +61,16 @@ object AppSettings {
     const val STT_CLOUD_DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
     const val STT_CLOUD_DEFAULT_MODEL = "FunAudioLLM/SenseVoiceSmall"
 
+    /** 思考强度档位默认索引（3 = 高，与 ThinkingLevel.DEFAULT_INDEX 一致）。 */
+    internal const val THINKING_LEVEL_DEFAULT = 3
+    /** 思考强度档位总数（关闭思考/低/中等/高/超高/最高）。 */
+    internal const val THINKING_LEVEL_COUNT = 6
+    private const val KEY_THINKING_LEVEL = "thinking_level"
+    /** 旧版 5 档索引（0=低…4=最高）与新 6 档（0=关闭思考）的迁移标记。 */
+    private const val KEY_THINKING_LEVEL_V2 = "thinking_level_v2"
+    /** 用户是否手动选过思考档位；未选过时 @phone 回合默认关闭思考。 */
+    private const val KEY_THINKING_LEVEL_CHOSEN = "thinking_level_chosen"
+
     private var prefs: SharedPreferences? = null
 
     /** 横持时是否旋转界面。关掉 = 完全锁定竖屏（传感器不再驱动旋转）。 */
@@ -69,7 +79,10 @@ object AppSettings {
     val rotationSensitivity = mutableStateOf(RotationSensitivity.Standard)
 
     /** 思考强度档：跨启动持久。 */
-    val thinkingLevel = mutableIntStateOf(2)
+    val thinkingLevel = mutableIntStateOf(THINKING_LEVEL_DEFAULT)
+
+    /** 用户是否手动切过思考档位（false = 纯默认，@phone 回合会自动改用关闭思考）。 */
+    val thinkingLevelChosen = mutableStateOf(false)
 
     /** 上次选中的模型 id，用于启动后补发 `/api/models/apply` 对齐内核通道（避免退回历史选择）。 */
     val lastModel = mutableStateOf("")
@@ -162,7 +175,27 @@ object AppSettings {
                 p.getString(KEY_ROTATION_SENSITIVITY, null) ?: RotationSensitivity.Standard.name,
             )
         }.getOrDefault(RotationSensitivity.Standard)
-        thinkingLevel.intValue = p.getInt("thinking_level", 2)
+        // 新增「关闭思考」档位占 0 档：旧版已落盘的 5 档索引需整体右移一位，首次迁移后打标记避免重复移位。
+        val thinkingV2 = p.getBoolean(KEY_THINKING_LEVEL_V2, false)
+        val hadThinkingKey = p.contains(KEY_THINKING_LEVEL)
+        thinkingLevel.intValue = if (hadThinkingKey) {
+            migrateThinkingLevelIndex(p.getInt(KEY_THINKING_LEVEL, THINKING_LEVEL_DEFAULT), thinkingV2)
+        } else {
+            THINKING_LEVEL_DEFAULT
+        }
+        // 旧版只有用户手动切过档位才会落盘 thinking_level；迁移时据此还原「是否手动选过档」。
+        thinkingLevelChosen.value = if (thinkingV2) {
+            p.getBoolean(KEY_THINKING_LEVEL_CHOSEN, false)
+        } else {
+            hadThinkingKey
+        }
+        if (!thinkingV2) {
+            p.edit()
+                .putInt(KEY_THINKING_LEVEL, thinkingLevel.intValue)
+                .putBoolean(KEY_THINKING_LEVEL_V2, true)
+                .putBoolean(KEY_THINKING_LEVEL_CHOSEN, thinkingLevelChosen.value)
+                .apply()
+        }
         lastPermission.value = p.getString("last_permission", "Ask") ?: "Ask"
         lastModel.value = p.getString("last_model", null) ?: ""
         darkMode.value = p.getInt(KEY_DARK_MODE, 0)
@@ -186,6 +219,8 @@ object AppSettings {
         sttCloudClean.value = p.getBoolean(KEY_STT_CLOUD_CLEAN, true)
         lastSessionId.value = p.getString(KEY_LAST_SESSION_ID, null) ?: ""
         notifyEnabled.value = p.getBoolean(KEY_NOTIFY_ENABLED, true)
+        com.hxy.codeforge.core.LiveTransport.activeSessionId = lastSessionId.value
+        com.hxy.codeforge.core.LiveTransport.notifyEnabled = notifyEnabled.value
         val systemLocale = if (!context.resources.configuration.locales.isEmpty) {
             context.resources.configuration.locales[0]
         } else {
@@ -225,8 +260,14 @@ object AppSettings {
 
     /** 思考强度档持久化（模型弹层选过即记，重启不回默认）。 */
     fun setThinkingLevel(level: Int) {
-        thinkingLevel.intValue = level
-        prefs?.edit()?.putInt("thinking_level", level)?.apply()
+        val safe = level.coerceIn(0, THINKING_LEVEL_COUNT - 1)
+        thinkingLevel.intValue = safe
+        thinkingLevelChosen.value = true
+        prefs?.edit()
+            ?.putInt(KEY_THINKING_LEVEL, safe)
+            ?.putBoolean(KEY_THINKING_LEVEL_V2, true)
+            ?.putBoolean(KEY_THINKING_LEVEL_CHOSEN, true)
+            ?.apply()
     }
 
     /** 最近权限档持久化（内核未就绪时的 UI 兜底）。 */
@@ -254,16 +295,30 @@ object AppSettings {
         prefs?.edit()?.putString(KEY_BACKGROUND_IMAGE, path)?.apply()
     }
 
+    /** 拖拽滑块期间仅更新内存态供实时预览，避免每帧刷盘；松手由 set* 落盘。 */
+    fun previewBackgroundBlur(value: Int) {
+        backgroundBlur.intValue = value.coerceIn(0, BACKGROUND_BLUR_MAX)
+    }
+
     fun setBackgroundBlur(value: Int) {
         val v = value.coerceIn(0, BACKGROUND_BLUR_MAX)
         backgroundBlur.intValue = v
         prefs?.edit()?.putInt(KEY_BACKGROUND_BLUR, v)?.apply()
     }
 
+    fun previewBackgroundBrightness(value: Int) {
+        backgroundBrightness.intValue = value.coerceIn(BACKGROUND_BRIGHTNESS_MIN, BACKGROUND_BRIGHTNESS_MAX)
+    }
+
     fun setBackgroundBrightness(value: Int) {
         val v = value.coerceIn(BACKGROUND_BRIGHTNESS_MIN, BACKGROUND_BRIGHTNESS_MAX)
         backgroundBrightness.intValue = v
         prefs?.edit()?.putInt(KEY_BACKGROUND_BRIGHTNESS, v)?.apply()
+    }
+
+    /** 旋转选色圆盘期间实时更新内存文字色，松手再调 [setTextColorOverride] 落盘。 */
+    fun previewTextColorOverride(value: String) {
+        textColorOverride.value = value.trim()
     }
 
     /** 外观：文字颜色覆盖（`#RRGGBB`，空串 = 自动）。 */
@@ -342,12 +397,14 @@ object AppSettings {
     fun setLastSessionId(id: String) {
         if (lastSessionId.value == id) return
         lastSessionId.value = id
+        com.hxy.codeforge.core.LiveTransport.activeSessionId = id
         prefs?.edit()?.putString(KEY_LAST_SESSION_ID, id)?.apply()
     }
 
     /** 任务完成通知开关（壳侧发送，见 [notifyEnabled]）。 */
     fun setNotifyEnabled(enabled: Boolean) {
         notifyEnabled.value = enabled
+        com.hxy.codeforge.core.LiveTransport.notifyEnabled = enabled
         prefs?.edit()?.putBoolean(KEY_NOTIFY_ENABLED, enabled)?.apply()
     }
 
@@ -364,5 +421,17 @@ object AppSettings {
         prefs?.edit()?.putString(KEY_PLUGIN_STORE_URL, v)?.apply()
     }
 
+}
+
+/**
+ * 思考强度档位索引迁移（纯函数，可 JVM 单测）。
+ *
+ * v2 在滑条最左新增「关闭思考」一档，旧索引（0=低 … 4=最高）整体右移一位；
+ * 已迁移过的新值只做越界保护。
+ */
+internal fun migrateThinkingLevelIndex(stored: Int, migratedV2: Boolean): Int {
+    val count = AppSettings.THINKING_LEVEL_COUNT
+    if (migratedV2) return stored.coerceIn(0, count - 1)
+    return (stored + 1).coerceIn(0, count - 1)
 }
 

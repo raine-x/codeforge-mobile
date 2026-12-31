@@ -98,6 +98,7 @@ CodeForgeAPP/
 | 云端语音配置 | `AppSettings.sttCloud*` + `SettingsSheet` 的 Voice 段 + `voice/CloudVoice.kt` |
 | 输入框行为（多行、发送键） | `ui/chat/Composer.kt` |
 | 贴底跟随 / 回到最新 | `ui/chat/MessageList.kt`（P-001 / P-002） |
+| 流式吐字掉帧（增量合帧、思考分块排版、贴底方式） | `ChatViewModel.onEvent` 的合帧窗口（`STREAM_BATCH_WINDOW_MS` / `mergeStreamBatch`）+ `ui/chat/MessageBubble.kt` 的 `LiveThinkingText`（P-071） |
 | 配色 / 字体 / 深色 / 背景图 | `ui/theme/Theme.kt` |
 | Markdown 解析范围 | 引擎源码不在仓库（重编 `.so` 走 LICENSE 邮箱）；壳侧解析在 `render/RenderIr.kt` |
 | 正文排版（标题/列表/表格/代码块/公式外观） | `ui/chat/OpenRenderMessage.kt` |
@@ -139,7 +140,7 @@ CodeForgeAPP/
 
 1. 崩溃落盘（`filesDir/logs/crash-*.txt`，留 5 份）+ `ProcessLifecycleOwner` 维护前后台可见性；
 2. `AppSettings.init`（首帧前必须完成）；
-3. `PhoneRuntime.init`（初始化手机操控偏好、产物元数据与执行历史并确定默认工作区）；
+3. `PhoneRuntime.init`（初始化手机操控偏好、产物元数据与执行历史并确定默认工作区）与 `NetTrafficStore.init`（恢复持久化的流量捕获范围、持续监测配置与保活复活标记）；
 4. 附件孤儿清理（`attachments/` 下超 7 天）；
 5. `EnvKit.ensureReady`：解压 `env-kit.tgz`（proot）与 `rootfs-alpine.tgz` 到 `filesDir`，生成 `usr/bin/cfrun`；期间盖「环境准备中」遮罩，成功写 `.ready`，失败不挡屏可重试。**一切锚定 `filesDir` 单根**，内核经 `CF_EXEC_WRAPPER` 走 cfrun；
 6. 通知渠道与内核进程：`CoreService.ensureChannel()`；`MainActivity.onStart` 每次 `startForegroundService`（幂等），PORT 握手与退避重启都在 CoreService。
@@ -515,3 +516,15 @@ Gradle 走代理必须写 `systemProp.*` 到 `~/.gradle/gradle.properties`；发
 ### P-070 · Go 内核 `routeTool` 会在非 `@phone` 回合硬隐藏全部 `phone.*` 工具，非手机操控内置能力必须独立注册 MCP 前缀
 ① Go 内核 `pkg/agent/turn_route.go` 的 `routeTool` 会按前缀 `phone.` 拦截所有手机操控工具：当请求未传 `phone_tools` 且用户原文不含 `@phone` / `操控手机` / `手机操控` 时，全部 `phone.*` 工具都不会下发给模型；同时壳侧 `buildWireText` 也会在非手机操控回合追加「不要调用 `phone.*`」提醒。
 ② 因此内置只读流量分析等非 `@phone` 能力绝不能只挂在 `phone` 插件下：已在 `PhoneMcpServer` 暴露独立路径 `/mcp-traffic/<token>`，向内核常驻注册为 `traffic`（工具名 `traffic.net_traffic_inspect`，侧栏插件列表隐藏且禁删，不依赖 `@phone` 总开关），彻底避开 `phone.*` 门控并随时可用。
+
+### P-071 · 流式增量必须先合帧再折叠，流式长文本必须分块排版
+① 内核对上游每个 `text` / `reasoning` 分片各发一帧 WS（`pkg/agent/agent.go` 的 `emit` 不合帧，每秒几十上百条）。壳侧 `ChatViewModel.onEvent` 入口必须把 `Delta` / `Thinking` 攒进 `pendingStream`，按 `STREAM_BATCH_WINDOW_MS`（60ms）合并后再折叠（`mergeStreamBatch` 只合并**相邻同类**，类型边界不合并，「思考 → 工具 → 正文」顺序不变）；其余事件都是顺序屏障，处理前必须先 `flushStreamBatch()` —— 否则 `Idle` 先清掉 `streaming`，窗口里迟到的增量会另起一条永远「在流式」的消息。`stop()` 这类直接改写 `messages` 的本机动作同理，先落盘窗口。
+② Compose `Text` 没有增量排版：`text` 变一个字就重建整段 `MultiParagraph`；套在 `verticalScroll` / `heightIn` 里时子节点拿到的高度约束是无限大，裁剪窗口外的行照样排版 —— 流式文本越长每帧越贵，一两万字时单帧就超 16ms 预算。流式文本一律按段落/块拆成 `LazyColumn` 条目（已完成的段落字符串实例不变 → 对应节点跳过，只组合视口内的条目），只有不再变化的静态文本才允许整段一个 `Text`。切段必须增量（`splitParagraphsIncremental`：前缀追加时复用上一版除末段外的全部段落），`remember(text) { text.split('\n') }` 会每帧全量重新分配。
+③ 流式贴底用瞬时 `scrollToItem(哨兵)`（见 P-002），不要 `LaunchedEffect(text) { animateScrollTo(...) }`：spring 动画以 `text` 为 key 时每个增量都会把它取消重启，这块区域在整个流式期间永远处在滚动动画里。
+守护：`ChatEventFoldTest`（合帧分组 / 合帧后折叠与逐帧折叠等价）、`StreamingParagraphSplitterTest`（切段与 `split('\n')` 逐项相等 + 前缀段落实例复用）。
+
+### P-072 · 显示规则不许两端各写一份：链接协议 / 工具文案 / 输出截断必须共用跨端契约夹具
+① 网页端（CodeForge-GO 的 `web/dist/`）与本壳曾各写一份链接协议判定、工具文案、后台任务输出截断与围栏别名。重复已经造成三处实际分叉：本壳 `edit_image` 的文案与网页端不一致；本壳后台输出尾部截断落在行中间时留下半行；本壳 `countArrayItems` 只认对象与字符串，`tasks:[1,2,3]` 被数成 0 而网页端按数组长度数 —— 同一句话在两端显示不同。
+② 现在由一份夹具加两端各自的实现守住：夹具在网页端 `web/test/fixtures/display-parity.json`，本壳副本 `app/src/test/resources/display-parity.json`（**必须逐字相同**）；实现是网页端 `web/dist/display-contract.js` + `ui.js` 与本壳 `ui/chat/DisplayContract.kt` + `ToolLabels.kt`。改规则先改夹具，再同步两端实现与两端夹具副本，两端各有一条测试跑同一份夹具（`display_parity.test.js` / `DisplayParityTest`）。**只改一边就是这次要消灭的重复实现。**
+③ 两端有意不同的地方（壳侧放行自定义协议给手机操控深链、网页端只认基础白名单）必须写进夹具的 `platform_extra`，不许默默分叉。挂链接前一律先过协议判定：`javascript:` / `data:` / `intent:` / `content:` 等会让模型输出变成可执行入口；单字符「协议」是 Windows 盘符（`C:\x`），不是协议，不挂链接。
+守护：`DisplayParityTest`（链接协议逐条 / 围栏别名 / 输出尾部 / 工具文案全表）、`AppI18nTest`（新增词条四语齐备）。

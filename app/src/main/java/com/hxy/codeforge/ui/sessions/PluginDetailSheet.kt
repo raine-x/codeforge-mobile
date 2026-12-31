@@ -191,13 +191,6 @@ fun PluginDetailSheet(
                             fontWeight = FontWeight.Medium,
                             color = if (plugin.enabled) Clay else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (manifest.isPureSkill) {
-                            Text(
-                                text = tr("停用后将从当前工作区移除技能副本，重新启用即恢复"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                     Switch(
                         checked = plugin.enabled,
@@ -253,7 +246,7 @@ fun PluginDetailSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = tr("保存后将通过热重载注入插件进程环境变量"),
+                                text = tr("保存后自动生效"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),

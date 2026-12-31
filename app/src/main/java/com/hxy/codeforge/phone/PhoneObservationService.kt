@@ -70,6 +70,14 @@ class PhoneObservationService : AccessibilityService() {
 
     private val cachedRefs = HashMap<String, CachedRefInfo>()
 
+    // L1 控件树快照短缓存：代次号由无障碍事件与本服务动作递增，缓存只在代次未变且未超时时命中。
+    @Volatile
+    private var treeGeneration: Long = 0L
+    private var cachedSnapshot: ScreenSnapshot? = null
+    private var cachedSnapshotGen: Long = -1L
+    private var cachedSnapshotAtMs: Long = 0L
+    private var cachedSnapshotMaxNodes: Int = 0
+
     private val retry = object : Runnable {
         override fun run() {
             val req = pending ?: return
@@ -147,6 +155,8 @@ class PhoneObservationService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // 任何无障碍事件都可能意味着界面已变：递增代次让 L1 快照缓存立即失效
+        invalidateTreeCache()
         val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
         val eventPkg = event?.packageName?.toString().orEmpty()
         val activePkg = rootPkg.ifBlank {
@@ -332,11 +342,33 @@ class PhoneObservationService : AccessibilityService() {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")?.take(120)
     }
 
+    /** 使控件树快照缓存失效：任何无障碍事件或本服务执行的动作都会调用。 */
+    fun invalidateTreeCache() {
+        treeGeneration++
+    }
+
     /**
      * 读取并裁剪当前活动窗口（及顶层弹窗）控件树，执行屏幕外剪枝、空壳容器剔除与可点击父子文本归并，
      * 分配 `n1..nN` 短引用并缓存其屏幕矩形与身份指纹（防漂移）。
+     *
+     * [allowCache] = true 时允许命中 L1 短缓存（代次未变 + 未超时 + 已采集上限足够）；
+     * 「等待变化 / 等界面稳定 / 滚动查找」这类轮询调用必须传 false，否则会把同一份快照当成新状态。
      */
-    suspend fun captureScreenSnapshot(maxNodes: Int = 140): Result<ScreenSnapshot> = withContext(Dispatchers.Main) {
+    suspend fun captureScreenSnapshot(maxNodes: Int = 140, allowCache: Boolean = true): Result<ScreenSnapshot> = withContext(Dispatchers.Main) {
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedSnapshot
+        if (canUseCachedTree(
+                allowed = allowCache,
+                hasCache = cached != null,
+                cacheGeneration = cachedSnapshotGen,
+                currentGeneration = treeGeneration,
+                ageMs = nowMs - cachedSnapshotAtMs,
+                maxNodes = maxNodes,
+                cachedMaxNodes = cachedSnapshotMaxNodes,
+            )
+        ) {
+            return@withContext Result.success(cached!!.copy(cachedAgeMs = nowMs - cachedSnapshotAtMs))
+        }
         val roots = collectInteractiveRoots()
         val primaryRoot = roots.firstOrNull()
             ?: return@withContext Result.failure(IllegalStateException("当前无法获取活动窗口（可能处于锁屏或过渡动画中）"))
@@ -465,20 +497,24 @@ class PhoneObservationService : AccessibilityService() {
         cachedRefs.putAll(newRefs)
         currentPackage = pkg
         val signature = computeSnapshotSignature(pkg, primaryRoot.windowId, collected)
-        Result.success(
-            ScreenSnapshot(
-                packageName = pkg,
-                appLabel = PhoneScope.appLabel(this@PhoneObservationService, pkg),
-                className = currentClassName,
-                windowId = primaryRoot.windowId,
-                screenWidth = dm.widthPixels,
-                screenHeight = dm.heightPixels,
-                signature = signature,
-                nodes = collected,
-                truncated = truncated,
-                windowCount = roots.size,
-            ),
+        val snapshot = ScreenSnapshot(
+            packageName = pkg,
+            appLabel = PhoneScope.appLabel(this@PhoneObservationService, pkg),
+            className = currentClassName,
+            windowId = primaryRoot.windowId,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+            signature = signature,
+            nodes = collected,
+            truncated = truncated,
+            windowCount = roots.size,
         )
+        // 存 L1 缓存：代次取当前值，后续任何事件/动作都会让它过期；上限按本次 clamp 后的 cap 记录
+        cachedSnapshot = snapshot
+        cachedSnapshotGen = treeGeneration
+        cachedSnapshotAtMs = System.currentTimeMillis()
+        cachedSnapshotMaxNodes = cap
+        Result.success(snapshot)
     }
 
     /** 定位目标节点：优先按最新多窗口控件树选择器，次之用带身份防漂移校验的 `ref` 缓存。 */
@@ -593,6 +629,7 @@ class PhoneObservationService : AccessibilityService() {
         label: String = "",
         targetBounds: Rect? = null,
     ): Boolean = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val root = rootInActiveWindow ?: return@withContext false
         val pkg = root.packageName?.toString().orEmpty()
         if (PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
@@ -649,6 +686,7 @@ class PhoneObservationService : AccessibilityService() {
         preferGesture: Boolean = false,
     ): Boolean =
         withContext(Dispatchers.Main) {
+            invalidateTreeCache()
             val pkg = node.packageName?.toString().orEmpty()
             if (PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
             if (!preferGesture) {
@@ -738,6 +776,7 @@ class PhoneObservationService : AccessibilityService() {
         durationMs: Long = 350L,
         label: String = "滑动",
     ): Boolean = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val root = rootInActiveWindow ?: return@withContext false
         val pkg = root.packageName?.toString().orEmpty()
         if (PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
@@ -753,6 +792,7 @@ class PhoneObservationService : AccessibilityService() {
         distancePx: Float = 240f,
         durationMs: Long = 420L,
     ): Boolean = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val pkg = foregroundPackage()
         if (pkg.isNotBlank() && PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
         val dm = resources.displayMetrics
@@ -806,6 +846,7 @@ class PhoneObservationService : AccessibilityService() {
         percent: Float,
         durationMs: Long = 320L,
     ): Boolean = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         if (bounds.isEmpty || bounds.width() < 8) return@withContext false
         val p = percent.coerceIn(0f, 100f) / 100f
         val pad = (bounds.width() * 0.04f).coerceAtLeast(4f)
@@ -821,6 +862,7 @@ class PhoneObservationService : AccessibilityService() {
         direction: String,
         node: AccessibilityNodeInfo? = null,
     ): Boolean = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val root = rootInActiveWindow ?: return@withContext false
         val pkg = root.packageName?.toString().orEmpty()
         if (PhoneScope.blocked(this@PhoneObservationService, pkg)) return@withContext false
@@ -874,6 +916,7 @@ class PhoneObservationService : AccessibilityService() {
         selectionStart: Int = 0,
         selectionEnd: Int = 0,
     ): Result<String> = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val root = rootInActiveWindow
             ?: return@withContext Result.failure(IllegalStateException("无活动窗口"))
         val pkg = root.packageName?.toString().orEmpty()
@@ -1054,6 +1097,7 @@ class PhoneObservationService : AccessibilityService() {
     }
 
     suspend fun performGlobal(action: String): Result<String> = withContext(Dispatchers.Main) {
+        invalidateTreeCache()
         val pkg = foregroundPackage()
         if (PhoneScope.blocked(this@PhoneObservationService, pkg) &&
             action.lowercase() !in setOf("back", "home", "recents")
@@ -1339,6 +1383,10 @@ class PhoneObservationService : AccessibilityService() {
 
     override fun onInterrupt() {
         finish("系统已中断检查")
+        val st = PhoneTaskController.state.value.status
+        if (st == PhoneTaskStatus.RUNNING || st == PhoneTaskStatus.PAUSED) {
+            PhoneTaskController.stop(reason = "无障碍服务被系统中断", stopAgentTurn = true)
+        }
     }
 
     override fun onDestroy() {
@@ -1347,6 +1395,10 @@ class PhoneObservationService : AccessibilityService() {
         overlay?.detach()
         overlay = null
         if (active === this) active = null
+        val st = PhoneTaskController.state.value.status
+        if (st == PhoneTaskStatus.RUNNING || st == PhoneTaskStatus.PAUSED) {
+            PhoneTaskController.stop(reason = "无障碍服务已断开", stopAgentTurn = true)
+        }
         finish("无障碍服务已停止")
         super.onDestroy()
     }

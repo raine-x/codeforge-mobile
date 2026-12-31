@@ -97,13 +97,22 @@ import com.hxy.codeforge.ui.common.trf
 
 // 数据
 
-/** 推理思考强度档位；最高档带用量提示徽标。 */
-enum class ThinkingLevel(val label: String, val badge: String? = null) {
-    Low("低"),
-    Medium("中等"),
-    High("高"),
-    XHigh("超高"),
-    Max("最高", "用量达 5x 或以上"),
+/** 推理思考强度档位；`wire` 是上行内核 `thinking` 字段的协议原值，最高档带用量提示徽标。 */
+enum class ThinkingLevel(val wire: String, val label: String, val badge: String? = null) {
+    Off("disable", "关闭思考"),
+    Low("low", "低"),
+    Medium("medium", "中等"),
+    High("high", "高"),
+    XHigh("xhigh", "超高"),
+    Max("max", "最高", "用量达 5x 或以上"),
+    ;
+
+    companion object {
+        /** 默认档：高（沿用旧 5 档索引 2 的语义；新增「关闭思考」占 0 档后默认索引右移到 3）。 */
+        const val DEFAULT_INDEX = 3
+
+        fun fromIndex(index: Int): ThinkingLevel = entries.getOrNull(index) ?: entries[DEFAULT_INDEX]
+    }
 }
 
 
@@ -238,7 +247,7 @@ fun ModelPickerSheet(
                         PickerPage.Main -> MainPage(
                             currentModel = currentModel,
                             currentProvider = currentProvider,
-                            thinking = ThinkingLevel.entries[thinkingIndex],
+                            thinking = ThinkingLevel.fromIndex(thinkingIndex),
                             permissionMode = permissionMode,
                             onModelSelect = onModelSelect,
                             libraryModels = libraryModels,
@@ -267,7 +276,7 @@ fun ModelPickerSheet(
                         }
 
                         PickerPage.Thinking -> ThinkingPage(
-                            selectedIndex = thinkingIndex,
+                            selectedIndex = thinkingIndex.coerceIn(0, ThinkingLevel.entries.lastIndex),
                             onSelect = onThinkingSelect,
                         )
 

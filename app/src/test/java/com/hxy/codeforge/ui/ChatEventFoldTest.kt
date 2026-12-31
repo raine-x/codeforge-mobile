@@ -407,4 +407,51 @@ class ChatEventFoldTest {
             .foldSessionClaimed("s-c-new", "", now = 600L)
         assertEquals(800L, claimed.sessions.first { it.id == "s-c-new" }.workspacePinnedAt)
     }
+
+    // 流式增量合帧（P-071）
+
+    @Test
+    fun `合帧只合并相邻同类的增量且顺序不变`() {
+        val batch = listOf(
+            CoreEvent.Delta("s1", "你"),
+            CoreEvent.Thinking("s1", "想"),
+            CoreEvent.Thinking("s1", "再想"),
+            CoreEvent.Delta("s1", "好"),
+            CoreEvent.Delta("s1", "吗"),
+        )
+        val merged = mergeStreamBatch(batch)
+        assertEquals(3, merged.size)
+        assertEquals("你", (merged[0] as CoreEvent.Delta).text)
+        assertEquals("想再想", (merged[1] as CoreEvent.Thinking).text)
+        assertEquals("好吗", (merged[2] as CoreEvent.Delta).text)
+    }
+
+    @Test
+    fun `合帧后的折叠结果与逐帧折叠完全一致`() {
+        val raw = listOf(
+            CoreEvent.Thinking("s1", "想"),
+            CoreEvent.ToolStart("s1", "t1", "bash", "{}"),
+            CoreEvent.Thinking("s1", "一想"),
+            CoreEvent.ToolEnd("s1", "t1", "out", failed = false),
+            CoreEvent.Delta("s1", "答"),
+            CoreEvent.Delta("s1", "案"),
+        )
+        var oneByOne: ChatMessage? = null
+        var batched: ChatMessage? = null
+        for (e in raw) oneByOne = foldInFlightEvent(oneByOne, e, { "m-1" }, 1L)
+        for (e in mergeStreamBatch(raw)) batched = foldInFlightEvent(batched, e, { "m-1" }, 1L)
+        assertEquals(oneByOne, batched)
+    }
+
+    @Test
+    fun `合帧对非流式事件原样透传`() {
+        val busy = CoreEvent.Busy("s1")
+        val idle = CoreEvent.Idle("s1")
+        assertEquals(listOf(busy, idle), mergeStreamBatch(listOf(busy, idle)))
+    }
+
+    @Test
+    fun `合帧对空批次返回空`() {
+        assertTrue(mergeStreamBatch(emptyList()).isEmpty())
+    }
 }

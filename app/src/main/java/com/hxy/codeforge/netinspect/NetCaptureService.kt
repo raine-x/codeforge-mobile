@@ -8,14 +8,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.system.OsConstants
 import androidx.core.app.ServiceCompat
 import com.hxy.codeforge.MainActivity
+import com.hxy.codeforge.core.CoreService
 import com.hxy.codeforge.phone.PhoneScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +71,12 @@ class NetCaptureService : VpnService() {
         private const val MAX_RETRIES = 12
         private const val WAKELOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
 
+        @Volatile
+        private var activeInstance: NetCaptureService? = null
+
         fun start(context: Context) {
+            NetTrafficStore.init(context)
+            NetTrafficStore.setUserWantRunning(true)
             val intent = Intent(context, NetCaptureService::class.java).setAction(ACTION_START)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -75,11 +85,14 @@ class NetCaptureService : VpnService() {
                     context.startService(intent)
                 }
             }.onFailure { err ->
+                NetTrafficStore.setUserWantRunning(false)
                 NetTrafficStore.setRunning(false, "无法启动 VPN 服务：${err.message ?: err.javaClass.simpleName}")
             }
         }
 
         fun restart(context: Context) {
+            NetTrafficStore.init(context)
+            NetTrafficStore.setUserWantRunning(true)
             val intent = Intent(context, NetCaptureService::class.java).setAction(ACTION_RESTART)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -92,9 +105,23 @@ class NetCaptureService : VpnService() {
             }
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, NetCaptureService::class.java).setAction(ACTION_STOP)
-            runCatching { context.startService(intent) }
+        /**
+         * 后台安全停止：绝不在后台调用 `startService(ACTION_STOP)`（Android 8+ 可能抛 IllegalStateException），
+         * 改为先清除自动复活标记，再通过同进程实例直接停止并用 `stopService` 兜底。
+         */
+        fun stop(context: Context, syncPrefs: Boolean = false) {
+            NetTrafficStore.init(context)
+            NetTrafficStore.setUserWantRunning(false, sync = syncPrefs)
+            val active = activeInstance
+            if (active != null) {
+                Handler(Looper.getMainLooper()).post {
+                    runCatching {
+                        active.stopCapture(removeForeground = true)
+                        active.stopSelf()
+                    }
+                }
+            }
+            runCatching { context.stopService(Intent(context, NetCaptureService::class.java)) }
         }
     }
 
@@ -247,24 +274,54 @@ class NetCaptureService : VpnService() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var tunOutput: FileOutputStream? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+        NetTrafficStore.init(this)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
+        NetTrafficStore.init(this)
         when (intent?.action) {
             ACTION_STOP -> {
+                NetTrafficStore.setUserWantRunning(false)
                 stopCapture(removeForeground = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
+                NetTrafficStore.setUserWantRunning(true)
                 stopCapture(removeForeground = false)
                 startCapture()
                 return START_STICKY
             }
+            ACTION_START -> {
+                NetTrafficStore.setUserWantRunning(true)
+                startCapture()
+                return START_STICKY
+            }
             else -> {
+                // intent == null 为系统 START_STICKY 进程复活：仅在用户仍在抓包、未退出且 VPN 仍获授权时恢复
+                if (CoreService.isAppExiting() ||
+                    !NetTrafficStore.isUserWantRunning() ||
+                    runCatching { prepare(this) }.getOrNull() != null
+                ) {
+                    stopCapture(removeForeground = true)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startCapture()
                 return START_STICKY
             }
         }
+    }
+
+    /** 划掉最近任务卡片保持后台 VPN 持续捕获，不随卡片移除而中止。 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun startCapture() {
@@ -373,8 +430,10 @@ class NetCaptureService : VpnService() {
             return
         }
 
-        // 告知系统继承当前 Wi-Fi / 5G 底层网络，使 Android 正确标记 VPN 为已联网（VALIDATED）
+        // 告知系统继承当前 Wi-Fi / 5G 底层网络，使 Android 正确标记 VPN 为已联网（VALIDATED），
+        // 并监听切网实时刷新底层网络绑定，避免 Wi-Fi ⇄ 5G 切换导致 VPN 断流。
         runCatching { setUnderlyingNetworks(null) }
+        registerNetworkCallback()
 
         tunInterface = pfd
         tunOutput = FileOutputStream(pfd.fileDescriptor)
@@ -413,7 +472,34 @@ class NetCaptureService : VpnService() {
         }
     }
 
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runCatching { setUnderlyingNetworks(null) }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                runCatching { setUnderlyingNetworks(null) }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        }
+    }
+
     private fun stopCapture(removeForeground: Boolean = true) {
+        unregisterNetworkCallback()
         NetTrafficStore.persistRollingSnapshot(filesDir)
         serviceScope?.cancel()
         serviceScope = null
@@ -1038,11 +1124,13 @@ class NetCaptureService : VpnService() {
     }
 
     override fun onRevoke() {
+        NetTrafficStore.setUserWantRunning(false)
         stopCapture(removeForeground = true)
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         stopCapture(removeForeground = true)
         super.onDestroy()
     }

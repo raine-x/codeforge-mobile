@@ -354,4 +354,17 @@ class NetInspectTest {
         assertTrue(requestsContinuousTrafficWatch("@traffic:watch"))
         assertFalse(requestsContinuousTrafficWatch("@traffic 看一下历史统计"))
     }
+
+    @Test
+    fun netTrafficStore_tracksUserWantRunningAndSharedAutoAnalyzeCursor() {
+        NetTrafficStore.setUserWantRunning(true)
+        assertTrue(NetTrafficStore.isUserWantRunning())
+        NetTrafficStore.setUserWantRunning(false)
+        assertFalse(NetTrafficStore.isUserWantRunning())
+
+        NetTrafficStore.lastAutoAnalyzedFlowId.set(10L)
+        assertTrue(NetTrafficStore.lastAutoAnalyzedFlowId.compareAndSet(10L, 25L))
+        assertFalse(NetTrafficStore.lastAutoAnalyzedFlowId.compareAndSet(10L, 30L))
+        assertEquals(25L, NetTrafficStore.lastAutoAnalyzedFlowId.get())
+    }
 }

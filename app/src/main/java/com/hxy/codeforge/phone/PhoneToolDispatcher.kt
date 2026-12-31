@@ -40,6 +40,18 @@ object PhoneToolDispatcher {
     private val recentActionSigs = ArrayDeque<Triple<String, String, String>>()
     private val TRACEABLE_TOOLS = setOf("ui_click", "ui_gesture", "ui_input", "ui_batch", "app_manage")
 
+    // 经验模板采集（本轮可回放步骤），见 recordRoutineStep / recordRoutineIfEligible
+    private val routineSteps = mutableListOf<JSONObject>()
+    private val routinePrelude = mutableListOf<JSONObject>()
+    private var routinePkg = ""
+    private var routineLabel = ""
+    private var routineBroken = false
+    private var turnHadFailure = false
+
+    /** 回放期间不采集轨迹：回放自身不能算作新的成功证据（否则模板会自我强化）。 */
+    @Volatile
+    private var replaying = false
+
     init {
         PhoneTaskController.onTurnFlushing = { flushTurnTraces() }
         PhoneTaskController.onTurnReset = { clearTurnTraces() }
@@ -52,6 +64,12 @@ object PhoneToolDispatcher {
             skillReadPackages.clear()
             hadFailurePackages.clear()
             recentActionSigs.clear()
+            routineSteps.clear()
+            routinePrelude.clear()
+            routinePkg = ""
+            routineLabel = ""
+            routineBroken = false
+            turnHadFailure = false
         }
     }
 
@@ -193,6 +211,74 @@ object PhoneToolDispatcher {
                 PhoneAppSkillStore.recordRecentFlow(pkg, label, summary)
             }
         }
+        recordRoutineIfEligible(cfg, ctx)
+    }
+
+    /**
+     * 采集一条可回放步骤（成功调用后）。不可回放（输入内容、纯 ref/坐标、跨应用、步骤超限）时
+     * 把整条轨迹标脏，回合收尾时放弃建模板 —— 绝不生成「缺步」的模板。
+     */
+    private fun recordRoutineStep(ctx: Context, toolName: String, args: JSONObject, payload: JSONObject, fgPkg: String) {
+        if (replaying) return
+        synchronized(traceLock) {
+            val pkg = payload.optString("package").ifBlank { payload.optString("target_package") }.ifBlank { fgPkg }.trim()
+            if (pkg.isNotEmpty() && pkg != ctx.packageName && !PhoneScope.blocked(ctx, pkg)) {
+                if (routinePkg.isEmpty()) {
+                    routinePkg = pkg
+                    routineLabel = payload.optString("target_name").ifBlank { PhoneScope.appLabel(ctx, pkg) }
+                } else if (routinePkg != pkg) {
+                    routineBroken = true
+                }
+            }
+            if (toolName == "app_manage") {
+                val pre = buildRoutinePrelude(toolName, args, payload)
+                if (pre != null) {
+                    if (routinePrelude.size < 3) routinePrelude.add(pre) else routineBroken = true
+                }
+                return@synchronized
+            }
+            val steps = buildRoutineSteps(toolName, args, payload)
+            if (steps == null) {
+                routineBroken = true
+                return@synchronized
+            }
+            steps.forEach { if (routineSteps.size < ROUTINE_MAX_STEPS) routineSteps.add(it) else routineBroken = true }
+        }
+    }
+
+    /** 回合成功收尾时尝试沉淀经验模板（同一目标成功 ≥ [ROUTINE_PROMOTE_AFTER] 次才晋升为可回放）。 */
+    private fun recordRoutineIfEligible(cfg: PhoneControlConfig, ctx: Context) {
+        if (replaying) return
+        if (!cfg.allowSkillSelfLearning || !cfg.appSkillsEnabled) return
+        if (!PhoneTaskController.isExplicitPhoneTurn()) return
+        val steps: List<JSONObject>
+        val prelude: List<JSONObject>
+        val pkg: String
+        val label: String
+        val broken: Boolean
+        val failed: Boolean
+        synchronized(traceLock) {
+            steps = routineSteps.toList()
+            prelude = routinePrelude.toList()
+            pkg = routinePkg
+            label = routineLabel
+            broken = routineBroken
+            failed = turnHadFailure
+        }
+        if (broken || failed || steps.size < 2 || pkg.isEmpty()) return
+        val goal = PhoneTaskController.currentTurnPrompt()
+        if (goal.isBlank()) return
+        PhoneRoutineStore.record(goal, pkg, label, prelude, steps)
+    }
+
+    /** 进入 / 退出经验回放：回放期间不采集轨迹，退出时清空本轮缓冲。 */
+    fun beginRoutineReplay() {
+        replaying = true
+    }
+
+    fun endRoutineReplay() {
+        replaying = false
+        clearTurnTraces()
     }
 
     private val server: PhoneMcpServer by lazy {
@@ -312,6 +398,7 @@ object PhoneToolDispatcher {
                     .ifBlank { "执行成功" }
                 if (toolName in TRACEABLE_TOOLS) {
                     recordActionTrace(ctx, toolName, args, payload, fgPkg)
+                    recordRoutineStep(ctx, toolName, args, payload, fgPkg)
                 }
                 PhoneTaskController.finishAction(
                     tool = toolName,
@@ -330,6 +417,9 @@ object PhoneToolDispatcher {
                     synchronized(traceLock) {
                         if (fgPkg in skillReadPackages) hadFailurePackages.add(fgPkg)
                     }
+                }
+                if (toolName in TRACEABLE_TOOLS) {
+                    synchronized(traceLock) { turnHadFailure = true }
                 }
                 PhoneTaskController.finishAction(
                     tool = toolName,
@@ -472,6 +562,32 @@ object PhoneToolDispatcher {
                     .onFailure { json.put("screenshot_error", it.message) }
             }
         }
+        // 控件树不可读（WebView / 自绘 / 游戏画面）：可交互节点少于 5 个时自动附带截图，
+        // 避免模型在空树上盲猜坐标再失败一轮；视觉兜底只在必要时触发，平时不传图。
+        val interactiveCount = snap.nodes.count {
+            it.clickable || it.longClickable || it.editable || it.checkable || it.scrollable
+        }
+        if (interactiveCount < 5 && !args.optBoolean("include_screenshot", false)) {
+            json.put("tree_unreliable", true)
+            json.put(
+                "suggestion",
+                "当前界面可交互控件仅 $interactiveCount 个（可能是 WebView/自绘/游戏画面），控件树不可靠；" +
+                    "已自动附带截图，请结合截图定位目标，必要时调用 screen_analyze。",
+            )
+            if (PhoneControlPrefs.config.value.isCapabilityEnabled(PhoneCapability.SCREENSHOT)) {
+                val shot = captureAndSaveScreenshot(
+                    ctx = ctx,
+                    service = service,
+                    scope = "screen",
+                    analyze = PhoneRuntime.visionModelConfig.value != null,
+                    question = "识别当前界面的主要可交互元素及其位置",
+                    drawGrid = true,
+                    snap = snap,
+                )
+                shot.onSuccess { json.put("screenshot", it) }
+                    .onFailure { json.put("screenshot_error", it.message) }
+            }
+        }
         attachMatchedSkills(json, snap.packageName, snap.appLabel)
         json.put("summary", "已读取「${snap.appLabel}」控件树（${snap.nodes.size} 个节点，${snap.windowCount} 个窗口）")
         return Result.success(json)
@@ -485,7 +601,7 @@ object PhoneToolDispatcher {
         val expectText = args.optString("expect_text").trim()
         val expectPkg = args.optString("expect_package").trim()
 
-        val initial = service.captureScreenSnapshot(100).getOrNull()
+        val initial = service.captureScreenSnapshot(100, allowCache = false).getOrNull()
         val baselineSig = initial?.signature.orEmpty()
         val deadline = System.currentTimeMillis() + timeoutMs
 
@@ -500,7 +616,7 @@ object PhoneToolDispatcher {
                 PhoneTaskController.stop("等待期间进入黑名单应用「$label」")
                 return Result.failure(IllegalStateException("等待期间进入黑名单应用「$label」"))
             }
-            val current = service.captureScreenSnapshot(100).getOrNull() ?: continue
+            val current = service.captureScreenSnapshot(100, allowCache = false).getOrNull() ?: continue
             val matchedPkg = expectPkg.isNotEmpty() && current.packageName.contains(expectPkg, ignoreCase = true)
             val matchedText = expectText.isNotEmpty() && current.nodes.any {
                 it.text.contains(expectText, ignoreCase = true) ||
@@ -516,7 +632,7 @@ object PhoneToolDispatcher {
                 return Result.success(res)
             }
         }
-        val finalSnap = service.captureScreenSnapshot(100).getOrNull()
+        val finalSnap = service.captureScreenSnapshot(100, allowCache = false).getOrNull()
         val out = if (finalSnap != null) snapshotToJson(finalSnap) else JSONObject()
         out.put("changed", false)
         out.put("timeout", true)
@@ -997,7 +1113,7 @@ object PhoneToolDispatcher {
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val snap = service.captureScreenSnapshot(110).getOrNull()
+            val snap = service.captureScreenSnapshot(110, allowCache = false).getOrNull()
             if (snap != null && snap.nodes.any {
                     it.enabled && (it.text.contains(needle, ignoreCase = true) ||
                         it.contentDesc.contains(needle, ignoreCase = true))
@@ -1052,10 +1168,10 @@ object PhoneToolDispatcher {
     ): ScreenSnapshot? {
         val deadline = System.currentTimeMillis() + settleTimeoutMs
         delay(110L)
-        var prev = service.captureScreenSnapshot(maxNodes).getOrNull()
+        var prev = service.captureScreenSnapshot(maxNodes, allowCache = false).getOrNull()
         while (System.currentTimeMillis() < deadline) {
             delay(95L)
-            val cur = service.captureScreenSnapshot(maxNodes).getOrNull() ?: continue
+            val cur = service.captureScreenSnapshot(maxNodes, allowCache = false).getOrNull() ?: continue
             if (prev != null && cur.signature == prev.signature) {
                 return cur
             }
@@ -1567,7 +1683,7 @@ object PhoneToolDispatcher {
             okT && okD && okI
         }
 
-        var currentSnap = service.captureScreenSnapshot(140).getOrElse { return Result.failure(it) }
+        var currentSnap = service.captureScreenSnapshot(140, allowCache = false).getOrElse { return Result.failure(it) }
         var matched = findInSnap(currentSnap)
         var swipes = 0
         var reachedEnd = false
@@ -1586,7 +1702,7 @@ object PhoneToolDispatcher {
             }
             swipes++
             delay(380L)
-            val nextSnap = service.captureScreenSnapshot(140).getOrNull() ?: break
+            val nextSnap = service.captureScreenSnapshot(140, allowCache = false).getOrNull() ?: break
             currentSnap = nextSnap
             matched = findInSnap(currentSnap)
             if (matched != null) break
@@ -1731,6 +1847,11 @@ object PhoneToolDispatcher {
             put("signature", snap.signature)
             put("window_count", snap.windowCount)
             put("truncated", snap.truncated)
+        }
+        if (snap.cachedAgeMs >= 0L) {
+            // 命中 L1 短缓存的快照：告诉调用方/模型这是缓存结果与年龄，便于判断是否需要重新观察
+            out.put("cached", true)
+            out.put("cache_age_ms", snap.cachedAgeMs)
         }
         if (compact) {
             val (lines, count) = formatCompactNodes(snap.nodes, onlyInteractive, keyword)

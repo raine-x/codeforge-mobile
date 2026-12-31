@@ -4,20 +4,31 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.os.Build
-import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.hxy.codeforge.R
 import com.hxy.codeforge.model.ApprovalCard
+import com.hxy.codeforge.netinspect.NetTrafficStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,12 +36,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.net.Inet4Address
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 内核宿主前台服务：拉起 `libcodeforge.so`，监听 `PORT=` 握手并维护保活与退避重启。
- * stdout 排水线程必须与内核进程同寿命，否则缓冲区满后内核阻塞在日志输出；
- * 全天候常驻使用 `specialUse` 前台服务类型以规避 `dataSync` 配额限制（P-005）。
+ * 内核宿主前台服务：拉起 `libcodeforge.so`，监听 `PORT=` 握手并维护进程级保活、断网 DNS 自愈、
+ * 按需 `PARTIAL_WAKE_LOCK` 与无 UI 后台态通知兜底。
+ *
+ * 退出边界（仅允许两种方式终止）：
+ * 1. 用户在「设置 → 退出 CodeForge」主动自杀（落盘 `keepalive_enabled=false` + `appExiting=true`）；
+ * 2. 用户在 Android 系统「应用详情 → 强制停止」。
+ * 划掉最近任务卡片（`onTaskRemoved`）与低内存重建均保持内核与传输链路持续运行。
  */
 sealed class KernelState {
     data object Starting : KernelState()
@@ -39,6 +56,12 @@ sealed class KernelState {
 }
 
 class CoreService : LifecycleService() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var transportObserverJob: Job? = null
+    private var observedTransportPort: Int = -1
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val lastDnsRestartMs = AtomicLong(0L)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -51,15 +74,19 @@ class CoreService : LifecycleService() {
         } else {
             0
         }
-        // 每次回前台都会触发 onStartCommand，通知正文需按当前 _state 生成，避免覆盖已有 Ready 文案
+        // 每次启动/复活都先提升为前台服务，通知正文按当前 _state 实时生成
         ServiceCompat.startForeground(
             this,
             NOTIF_ID,
             buildNotification(notificationTextFor(_state.value)),
             fgType,
         )
-        if (intent?.action == ACTION_STOP || appExiting.get()) {
+
+        val isSystemRevival = intent == null
+        val explicitExit = appExiting.get() || (isSystemRevival && !isKeepAliveEnabled(this))
+        if (explicitExit) {
             shuttingDown.set(true)
+            releaseWakeLock()
             lifecycleScope.launch(Dispatchers.IO) {
                 KernelProcess.destroyAndAwait(this@CoreService)
                 withContext(Dispatchers.Main) {
@@ -69,35 +96,56 @@ class CoreService : LifecycleService() {
             }
             return START_NOT_STICKY
         }
-        shuttingDown.set(false)
-        val firstBootstrap = bootstrapped.compareAndSet(false, true)
-        if (firstBootstrap) {
-            observeState()
-            lifecycleScope.launch(Dispatchers.IO) { superviseLoop() }
+
+        // 非主动退出路径一律保持保活标记为 true，避免历史残留状态阻断复活
+        if (!isSystemRevival) {
+            setKeepAliveEnabled(this, enabled = true, sync = false)
         }
-        if (intent?.action == ACTION_RESTART && !firstBootstrap) {
+        shuttingDown.set(false)
+        registerNetworkCallbackIfNeeded()
+
+        if (observeStarted.compareAndSet(false, true)) {
+            observeState()
+            observeWakeLockNeed()
+            observeHeadlessTrafficWatch()
+        }
+
+        val isManualRestart = intent?.action == ACTION_RESTART
+        if (superviseRunning.compareAndSet(false, true)) {
+            manualRestartRequested.set(false)
+            _state.value = KernelState.Starting
+            lifecycleScope.launch(Dispatchers.IO) { superviseLoop() }
+        } else if (isManualRestart) {
+            // 监督协程仍在运行：重置重试计数并终止当前内核以触发立刻重启
+            manualRestartRequested.set(true)
             lifecycleScope.launch(Dispatchers.IO) { KernelProcess.destroy() }
         }
-        // 主动退出或异常杀进程后不应由 AMS 自动复活，重新打开界面时会从 MainActivity 拉起
-        return START_NOT_STICKY
+
+        // 返回 START_STICKY：非「设置退出」与非「系统强制停止」的后台回收后，由系统自动复活内核保活
+        return START_STICKY
     }
 
-    /** 划除最近任务时同步终止内核子进程（SIGTERM 触发内核落盘收敛）。 */
-    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
-        shuttingDown.set(true)
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        KernelProcess.destroyAndAwait(this)
-        stopSelf()
+    /**
+     * 划掉最近任务卡片不杀死内核与前台服务（杀死入口仅保留「设置退出」与「系统强制停止」）。
+     * 同时不在主线程做任何阻塞操作，彻底避免划卡 ANR。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "onTaskRemoved: keeping CoreService and kernel alive in background")
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        // onDestroy 时先阻止后续状态推送，再移除前台状态、清理子进程并唤醒停服等待方
         shuttingDown.set(true)
+        unregisterNetworkCallback()
+        transportObserverJob?.cancel()
+        transportObserverJob = null
+        observedTransportPort = -1
+        releaseWakeLock()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
         KernelProcess.destroy()
-        bootstrapped.set(false)
+        observeStarted.set(false)
+        superviseRunning.set(false)
         if (activeInstance === this) activeInstance = null
         val waiter = destroyWaiter
         destroyWaiter = null
@@ -110,35 +158,50 @@ class CoreService : LifecycleService() {
         var backoff = 1_000L
         var restarts = 0
         var readyAtMs = 0L
-        while (!shuttingDown.get() && !appExiting.get()) {
-            val port = KernelProcess.startAndAwaitHandshake(this)
-            if (shuttingDown.get() || appExiting.get()) break
-            if (port != null) {
-                _state.value = KernelState.Ready(port)
-                readyAtMs = System.currentTimeMillis()
-                backoff = 1_000L
-                restarts = 0
-            } else {
-                _state.value = KernelState.Failed(
-                    "内核进程未就绪${KernelProcess.logTail().take(120)}",
-                )
-            }
+        try {
+            while (!shuttingDown.get() && !appExiting.get()) {
+                if (manualRestartRequested.compareAndSet(true, false)) {
+                    restarts = 0
+                    backoff = 1_000L
+                }
+                val port = KernelProcess.startAndAwaitHandshake(this)
+                if (shuttingDown.get() || appExiting.get()) break
+                if (port != null) {
+                    _state.value = KernelState.Ready(port)
+                    readyAtMs = System.currentTimeMillis()
+                    backoff = 1_000L
+                    restarts = 0
+                } else {
+                    _state.value = KernelState.Failed(
+                        "内核进程未就绪${KernelProcess.logTail().take(120)}",
+                    )
+                }
 
-            KernelProcess.exited.first { it }
-            if (shuttingDown.get() || appExiting.get()) return
+                KernelProcess.exited.first { it }
+                if (shuttingDown.get() || appExiting.get()) return
 
-            if (readyAtMs > 0 && System.currentTimeMillis() - readyAtMs > 60_000) {
-                restarts = 0
+                if (manualRestartRequested.compareAndSet(true, false)) {
+                    restarts = 0
+                    backoff = 1_000L
+                    _state.value = KernelState.Starting
+                    continue
+                }
+                if (readyAtMs > 0 && System.currentTimeMillis() - readyAtMs > 60_000) {
+                    restarts = 0
+                }
+                restarts++
+                if (restarts > 5) {
+                    _state.value = KernelState.Failed("内核反复退出（已试 $restarts 次），已停止重试")
+                    return
+                }
+                _state.value = KernelState.Starting
+                delay(backoff)
+                if (shuttingDown.get() || appExiting.get()) return
+                backoff = (backoff * 2).coerceAtMost(8_000L)
             }
-            restarts++
-            if (restarts > 5) {
-                _state.value = KernelState.Failed("内核反复退出（已试 $restarts 次），已停止重试")
-                return
-            }
-            _state.value = KernelState.Starting
-            withContext(Dispatchers.IO) { Thread.sleep(backoff) }
-            if (shuttingDown.get() || appExiting.get()) return
-            backoff = (backoff * 2).coerceAtMost(8_000L)
+        } finally {
+            // 退出监督循环必须归位标记，确保用户点击「重试内核」或再次拉起时能重新进入循环（避免永久假死）
+            superviseRunning.set(false)
         }
     }
 
@@ -148,7 +211,178 @@ class CoreService : LifecycleService() {
                 if (shuttingDown.get() || appExiting.get()) return@collect
                 getSystemService(NotificationManager::class.java)
                     ?.notify(NOTIF_ID, buildNotification(notificationTextFor(st)))
+                if (st is KernelState.Ready) {
+                    attachProcessTransport(st.port)
+                }
             }
+        }
+    }
+
+    /**
+     * 在服务进程级维持 `LiveTransport` 长连接并兜底消费事件：
+     * - 维护活跃运行会话集合，驱动按需 `PARTIAL_WAKE_LOCK`；
+     * - 当 `MainActivity` 被回收（`!LiveTransport.uiAttached`）时，继续投递后台审批通知与任务完成通知。
+     */
+    private fun attachProcessTransport(port: Int) {
+        if (observedTransportPort == port && transportObserverJob?.isActive == true) return
+        val transport = LiveTransport.ensureConnected(port)
+        observedTransportPort = port
+        transportObserverJob?.cancel()
+        transportObserverJob = lifecycleScope.launch {
+            transport.events.collect { ev ->
+                val justFinished = LiveTransport.recordEvent(ev)
+                if (ev is CoreEvent.Link && !ev.connected) {
+                    cancelAllApprovalNotifications(this@CoreService)
+                }
+                if (LiveTransport.uiAttached || !LiveTransport.notifyEnabled) return@collect
+                when (ev) {
+                    is CoreEvent.ApprovalRequested -> {
+                        val sid = ev.sessionId.ifBlank { LiveTransport.activeSessionId }
+                        postApprovalNotification(this@CoreService, ev.card, sid)
+                    }
+                    is CoreEvent.ApprovalResolved -> {
+                        cancelApprovalNotification(this@CoreService, ev.approvalId)
+                    }
+                    is CoreEvent.ApprovalTimedOut -> {
+                        cancelApprovalNotification(this@CoreService, ev.approvalId)
+                    }
+                    is CoreEvent.Idle -> {
+                        if (justFinished) {
+                            val sid = ev.sessionId.ifBlank { LiveTransport.activeSessionId }
+                            postDoneNotification(this@CoreService, "任务已完成", "点击回到 CodeForge 查看结果", sid)
+                        }
+                    }
+                    is CoreEvent.Failure -> {
+                        val sid = ev.sessionId.ifBlank { LiveTransport.activeSessionId }
+                        postDoneNotification(
+                            this@CoreService,
+                            "后台任务出错",
+                            ev.message.ifBlank { "点击回到 CodeForge 查看详情" }.take(80),
+                            sid,
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /** 按需持有 CPU WakeLock：仅在内核握手或存在活跃运行会话时持有，全部空闲自动释放以兼顾续航。 */
+    private fun observeWakeLockNeed() {
+        lifecycleScope.launch {
+            combine(_state, LiveTransport.activeRunningSessions) { st, running ->
+                st is KernelState.Starting || running.isNotEmpty()
+            }.distinctUntilChanged().collect { needLock ->
+                if (needLock && !shuttingDown.get() && !appExiting.get()) {
+                    acquireWakeLock()
+                } else {
+                    releaseWakeLock()
+                }
+            }
+        }
+    }
+
+    /**
+     * 无 UI 后台兜底持续流量分析：当 `MainActivity` 被系统回收但用户开启了 `@流量分析` 持续监测时，
+     * 借助共享游标 `NetTrafficStore.lastAutoAnalyzedFlowId` 继续按 8 秒批次触发增量分析，防止后台断档。
+     */
+    private fun observeHeadlessTrafficWatch() {
+        lifecycleScope.launch {
+            var batchJob: Job? = null
+            NetTrafficStore.flowEvents.collect {
+                if (LiveTransport.uiAttached) return@collect
+                val tState = NetTrafficStore.state.value
+                if (!tState.running || !tState.continuousAiWatch) return@collect
+                if (batchJob?.isActive == true) return@collect
+                batchJob = lifecycleScope.launch {
+                    delay(8_000L)
+                    if (LiveTransport.uiAttached) return@launch
+                    val nowState = NetTrafficStore.state.value
+                    if (!nowState.running || !nowState.continuousAiWatch) return@launch
+                    val transport = LiveTransport.current ?: return@launch
+                    if (!transport.isConnected || LiveTransport.activeRunningSessions.value.isNotEmpty()) return@launch
+                    val prevId = NetTrafficStore.lastAutoAnalyzedFlowId.get()
+                    val newFlows = NetTrafficStore.listFlows(
+                        appQuery = nowState.watchAppFilter,
+                        hostQuery = nowState.watchHostFilter,
+                        sinceFlowId = prevId,
+                        limit = 40,
+                    )
+                    if (newFlows.isEmpty()) return@launch
+                    val nextCursor = maxOf(nowState.latestFlowId, newFlows.maxOf { it.id })
+                    if (!NetTrafficStore.lastAutoAnalyzedFlowId.compareAndSet(prevId, nextCursor)) return@launch
+                    val filterParts = buildList {
+                        if (nowState.watchAppFilter.isNotBlank()) add("app_query=\"${nowState.watchAppFilter}\"")
+                        if (nowState.watchHostFilter.isNotBlank()) add("host_query=\"${nowState.watchHostFilter}\"")
+                    }
+                    val filterHint = if (filterParts.isEmpty()) "" else "，${filterParts.joinToString("，")}"
+                    val prompt = "@traffic 持续监测增量报告：请调用 traffic.net_traffic_inspect(action=\"list_flows\", since_flow_id=$prevId$filterHint) 分析刚新增的 ${newFlows.size} 条流量及异常变化"
+                    transport.sendMessageTo(LiveTransport.activeSessionId, prompt)
+                }
+            }
+        }
+    }
+
+    private fun registerNetworkCallbackIfNeeded() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                maybeRefreshDnsOnIdleNetworkSwitch(linkProperties)
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    /**
+     * 当内核启动时绑定了局域网私有 DNS（如 Wi-Fi 192.168.x.1），切到 5G 或其他网络后会失效；
+     * 仅在内核**严格空闲**（无任何运行中会话）且距上次切换超过 20 秒时静默平滑重启以刷新 `CODEFORGE_DNS`。
+     */
+    private fun maybeRefreshDnsOnIdleNetworkSwitch(props: LinkProperties) {
+        if (shuttingDown.get() || appExiting.get()) return
+        if (_state.value !is KernelState.Ready) return
+        if (LiveTransport.activeRunningSessions.value.isNotEmpty()) return
+        val prevDns = KernelProcess.lastInjectedDns ?: return
+        if (!isPrivateLanIpv4(prevDns)) return
+        val nextDns = props.dnsServers.firstOrNull { it is Inet4Address }?.hostAddress ?: return
+        if (nextDns == prevDns) return
+        val now = System.currentTimeMillis()
+        val last = lastDnsRestartMs.get()
+        if (now - last < 20_000L) return
+        if (lastDnsRestartMs.compareAndSet(last, now)) {
+            Log.i(TAG, "Active IPv4 DNS changed ($prevDns -> $nextDns) while idle; refreshing kernel DNS")
+            manualRestartRequested.set(true)
+            lifecycleScope.launch(Dispatchers.IO) { KernelProcess.destroy() }
+        }
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            val wl = wakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CodeForge:CoreActive").apply {
+                setReferenceCounted(false)
+                wakeLock = this
+            }
+            if (!wl.isHeld) {
+                wl.acquire(WAKELOCK_TIMEOUT_MS)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            wakeLock?.let { if (it.isHeld) it.release() }
         }
     }
 
@@ -172,6 +406,9 @@ class CoreService : LifecycleService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
         val openApp = android.app.PendingIntent.getActivity(
             this, 0,
             Intent(this, com.hxy.codeforge.MainActivity::class.java),
@@ -183,29 +420,27 @@ class CoreService : LifecycleService() {
                 .setAction(com.hxy.codeforge.MainActivity.ACTION_NEW_CHAT),
             android.app.PendingIntent.FLAG_IMMUTABLE,
         )
-        val stop = android.app.PendingIntent.getService(
-            this, 2,
-            Intent(this, CoreService::class.java).setAction(ACTION_STOP),
-            android.app.PendingIntent.FLAG_IMMUTABLE,
-        )
+        // 常驻通知不放「停止」按钮：仅允许「设置 → 退出 CodeForge」或「系统应用详情 → 强制停止」终止进程
         return builder
             .setContentTitle(getString(R.string.notif_title))
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openApp)
             .addAction(android.R.drawable.ic_menu_add, "新建对话", newChat)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stop)
             .setOngoing(true)
             .build()
     }
 
     /** 独立容器对象，跨服务生命周期管理子进程句柄、日志排水与退出状态。 */
     private object KernelProcess {
-        var process: Process? = null
+        @Volatile var process: Process? = null
+        @Volatile var lastInjectedDns: String? = null
         var exited = MutableStateFlow(true)
         private var logFile: File? = null
 
-        fun startAndAwaitHandshake(service: CoreService): Int? {
+        suspend fun startAndAwaitHandshake(service: CoreService): Int? {
             try {
                 val exe = File(service.applicationInfo.nativeLibraryDir, "libcodeforge.so")
                 if (!exe.canExecute()) {
@@ -221,6 +456,7 @@ class CoreService : LifecycleService() {
                 logFile = log
 
                 val dnsServer = systemDns(service)
+                lastInjectedDns = dnsServer
 
                 val proc = ProcessBuilder(
                     exe.absolutePath,
@@ -244,7 +480,7 @@ class CoreService : LifecycleService() {
                 exited.value = false
 
                 val handshake = MutableStateFlow<Int?>(null)
-                Thread {
+                Thread({
                     val reader = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
                     try {
                         while (true) {
@@ -258,7 +494,10 @@ class CoreService : LifecycleService() {
                     } finally {
                         exited.value = true
                     }
-                }.start()
+                }, "cf-kernel-stdout").apply {
+                    isDaemon = true
+                    start()
+                }
 
                 val deadline = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline) {
@@ -269,7 +508,7 @@ class CoreService : LifecycleService() {
                     }
                     if (exited.value) return null
                     handshake.value?.let { return it }
-                    Thread.sleep(100)
+                    delay(100)
                 }
                 proc.destroy()
                 exited.value = true
@@ -292,7 +531,7 @@ class CoreService : LifecycleService() {
         }
 
         /** 先发送 SIGTERM 让内核落盘收敛，超时未退则强杀并连带清理衍生子进程。 */
-        fun destroyAndAwait(context: android.content.Context? = null, timeoutMs: Long = 800L) {
+        fun destroyAndAwait(context: Context? = null, timeoutMs: Long = 800L) {
             val proc = process
             val rootPid = proc?.let(::readProcessPid)
             val descendants = rootPid?.let { findDescendantPids(it) }.orEmpty()
@@ -337,11 +576,15 @@ class CoreService : LifecycleService() {
     }
 
     companion object {
+        private const val TAG = "CoreService"
+        private const val PREFS_KEEPALIVE = "core_keepalive"
+        private const val KEY_KEEPALIVE_ENABLED = "keepalive_enabled"
         private const val CHANNEL_ID = "codeforge.core"
         private const val DONE_CHANNEL_ID = "codeforge.done"
         private const val APPROVAL_CHANNEL_ID = "codeforge.approval"
         private const val NOTIF_ID = 1001
         private const val APPROVAL_NOTIF_ID = 1002
+        private const val WAKELOCK_TIMEOUT_MS = 60L * 60L * 1000L
         const val ACTION_STOP = "com.hxy.codeforge.core.STOP"
         const val ACTION_RESTART = "com.hxy.codeforge.core.RESTART"
         const val ACTION_APPROVAL_DECIDE = "com.hxy.codeforge.core.APPROVAL_DECIDE"
@@ -350,19 +593,47 @@ class CoreService : LifecycleService() {
 
         fun isAppExiting(): Boolean = appExiting.get()
 
-        /** 使用 startForegroundService 拉起，避免超后备重试窗口时因后台限制抛异常。 */
-        fun restart(context: android.content.Context) {
-            appExiting.set(false)
-            shuttingDown.set(false)
-            val intent = android.content.Intent(context, CoreService::class.java)
-                .setAction(ACTION_RESTART)
-            androidx.core.content.ContextCompat.startForegroundService(context, intent)
+        internal fun isKeepAliveEnabled(context: Context): Boolean = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_KEEPALIVE, Context.MODE_PRIVATE)
+                .getBoolean(KEY_KEEPALIVE_ENABLED, false)
+        }.getOrDefault(false)
+
+        private fun setKeepAliveEnabled(context: Context, enabled: Boolean, sync: Boolean) {
+            runCatching {
+                val editor = context.applicationContext
+                    .getSharedPreferences(PREFS_KEEPALIVE, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_KEEPALIVE_ENABLED, enabled)
+                if (sync) editor.commit() else editor.apply()
+            }
         }
 
-        /** 主动停掉内核子进程、衍生 proot 子进程与前台服务，并等待 onDestroy 完成后再返还主线程杀进程。 */
-        suspend fun stopAndAwaitDestroy(context: android.content.Context, timeoutMs: Long = 1_500L) {
+        /** 由主入口拉起并开启保活标记（幂等）。 */
+        fun startKeepAlive(context: Context) {
+            appExiting.set(false)
+            shuttingDown.set(false)
+            setKeepAliveEnabled(context, enabled = true, sync = false)
+            ContextCompat.startForegroundService(context, Intent(context, CoreService::class.java))
+        }
+
+        /** 使用 startForegroundService 拉起重启，确保即便此前 5 次失败退出也能重新拉起监督协程。 */
+        fun restart(context: Context) {
+            appExiting.set(false)
+            shuttingDown.set(false)
+            setKeepAliveEnabled(context, enabled = true, sync = false)
+            val intent = Intent(context, CoreService::class.java)
+                .setAction(ACTION_RESTART)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        /** 主动停掉内核子进程、衍生 proot 子进程与前台服务（仅限「设置 → 退出 CodeForge」调用）。 */
+        suspend fun stopAndAwaitDestroy(context: Context, timeoutMs: Long = 1_500L) {
             appExiting.set(true)
             shuttingDown.set(true)
+            // 同步落盘：确保杀进程前清除保活标记，彻底杜绝 AMS 复活
+            setKeepAliveEnabled(context, enabled = false, sync = true)
+            LiveTransport.shutdownAndClear()
             withContext(Dispatchers.IO) {
                 KernelProcess.destroyAndAwait(context)
             }
@@ -370,6 +641,7 @@ class CoreService : LifecycleService() {
             val waiter = if (hasActive) CompletableDeferred<Unit>().also { destroyWaiter = it } else null
             withContext(Dispatchers.Main) {
                 activeInstance?.let { svc ->
+                    svc.releaseWakeLock()
                     runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
                     runCatching { svc.stopSelf() }
                 }
@@ -386,11 +658,14 @@ class CoreService : LifecycleService() {
         }
 
         /** 非挂起方式立即请求停服与清进程。 */
-        fun stopNow(context: android.content.Context) {
+        fun stopNow(context: Context) {
             appExiting.set(true)
             shuttingDown.set(true)
+            setKeepAliveEnabled(context, enabled = false, sync = true)
+            LiveTransport.shutdownAndClear()
             KernelProcess.destroyAndAwait(context)
             activeInstance?.let { svc ->
+                svc.releaseWakeLock()
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
                     runCatching { svc.stopSelf() }
@@ -403,7 +678,7 @@ class CoreService : LifecycleService() {
             clearAllNotifications(context)
         }
 
-        private fun clearAllNotifications(context: android.content.Context) {
+        private fun clearAllNotifications(context: Context) {
             cancelAllApprovalNotifications(context)
             runCatching {
                 context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
@@ -414,7 +689,9 @@ class CoreService : LifecycleService() {
         private val _state = MutableStateFlow<KernelState>(KernelState.Starting)
         val state: StateFlow<KernelState> = _state.asStateFlow()
 
-        private val bootstrapped = AtomicBoolean(false)
+        private val observeStarted = AtomicBoolean(false)
+        private val superviseRunning = AtomicBoolean(false)
+        private val manualRestartRequested = AtomicBoolean(false)
         private val shuttingDown = AtomicBoolean(false)
         private val appExiting = AtomicBoolean(false)
 
@@ -426,34 +703,36 @@ class CoreService : LifecycleService() {
 
         /** 后台任务/会话完成时投递系统通知（使用 DEFAULT 独立渠道，点击回跳指定会话）。 */
         fun postDoneNotification(
-            context: android.content.Context,
+            context: Context,
             title: String,
             body: String,
             sessionId: String,
         ) {
             runCatching {
-                val mgr = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+                val mgr = context.getSystemService(NotificationManager::class.java) ?: return
                 if (mgr.getNotificationChannel(DONE_CHANNEL_ID) == null) {
                     mgr.createNotificationChannel(
-                        android.app.NotificationChannel(
+                        NotificationChannel(
                             DONE_CHANNEL_ID,
                             "任务完成",
-                            android.app.NotificationManager.IMPORTANCE_DEFAULT,
+                            NotificationManager.IMPORTANCE_DEFAULT,
                         ),
                     )
                 }
+                val openReqCode = 20_000 + (sessionId.hashCode() and 0x0FFFFFFF)
                 val open = android.app.PendingIntent.getActivity(
-                    context, 3,
-                    android.content.Intent(context, com.hxy.codeforge.MainActivity::class.java)
+                    context,
+                    openReqCode,
+                    Intent(context, com.hxy.codeforge.MainActivity::class.java)
                         .putExtra(com.hxy.codeforge.MainActivity.EXTRA_SESSION_ID, sessionId),
                     android.app.PendingIntent.FLAG_IMMUTABLE or
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT,
                 )
-                val builder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    android.app.Notification.Builder(context, DONE_CHANNEL_ID)
+                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(context, DONE_CHANNEL_ID)
                 } else {
                     @Suppress("DEPRECATION")
-                    android.app.Notification.Builder(context)
+                    Notification.Builder(context)
                 }
                 val notif = builder
                     .setContentTitle(title)
@@ -467,11 +746,11 @@ class CoreService : LifecycleService() {
         }
 
         /**
-         * 应用在后台时通过 HIGH 渠道投递待审批通知（按 `card.id` 打 tag 隔离多并发卡），
-         * 按钮经 [ApprovalReceiver] 走当前活动 WS 提交决定，仅由代码路径显式撤销。
+         * 应用在后台时通过 HIGH 渠道投递待审批通知（按 `card.id` 打 tag 且为每张卡派生独立 PendingIntent requestCode，
+         * 防止并发审批卡互相覆盖导致误批），按钮经 [ApprovalReceiver] 走进程级 `LiveTransport` 提交决定。
          */
         fun postApprovalNotification(
-            context: android.content.Context,
+            context: Context,
             card: ApprovalCard,
             sessionId: String,
         ) {
@@ -486,9 +765,10 @@ class CoreService : LifecycleService() {
                         ),
                     )
                 }
-                val decide = { allow: Boolean, requestCode: Int ->
+                val decide = { allow: Boolean ->
                     android.app.PendingIntent.getBroadcast(
-                        context, requestCode,
+                        context,
+                        approvalRequestCode(card.id, allow),
                         Intent(context, ApprovalReceiver::class.java)
                             .setAction(ACTION_APPROVAL_DECIDE)
                             .putExtra(EXTRA_APPROVAL_ID, card.id)
@@ -498,7 +778,8 @@ class CoreService : LifecycleService() {
                     )
                 }
                 val open = android.app.PendingIntent.getActivity(
-                    context, 4,
+                    context,
+                    approvalOpenRequestCode(card.id),
                     Intent(context, com.hxy.codeforge.MainActivity::class.java)
                         .putExtra(com.hxy.codeforge.MainActivity.EXTRA_SESSION_ID, sessionId),
                     android.app.PendingIntent.FLAG_IMMUTABLE or
@@ -522,23 +803,22 @@ class CoreService : LifecycleService() {
                     .setStyle(Notification.BigTextStyle().bigText(big))
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentIntent(open)
-                    .addAction(android.R.drawable.checkbox_on_background, "批准", decide(true, 5))
-                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "拒绝", decide(false, 6))
+                    .addAction(android.R.drawable.checkbox_on_background, "批准", decide(true))
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "拒绝", decide(false))
                     .setAutoCancel(false)
                     .build()
-                // requestCode 需与其它 PendingIntent 错开，避免 UPDATE_CURRENT 互相覆盖
                 mgr.notify(card.id, APPROVAL_NOTIF_ID, notif)
             }
         }
 
-        fun cancelApprovalNotification(context: android.content.Context, approvalId: String) {
+        fun cancelApprovalNotification(context: Context, approvalId: String) {
             runCatching {
                 context.getSystemService(NotificationManager::class.java)
                     ?.cancel(approvalId, APPROVAL_NOTIF_ID)
             }
         }
 
-        fun cancelAllApprovalNotifications(context: android.content.Context) {
+        fun cancelAllApprovalNotifications(context: Context) {
             runCatching {
                 val mgr = context.getSystemService(NotificationManager::class.java) ?: return
                 mgr.activeNotifications
@@ -555,12 +835,29 @@ internal fun notificationTextFor(state: KernelState): String = when (state) {
     is KernelState.Failed -> "内核异常：${state.reason.take(60)}"
 }
 
+/** 按审批卡 ID 派生互不冲突的批准/拒绝 PendingIntent requestCode（偶数=批准，奇数=拒绝）。 */
+internal fun approvalRequestCode(approvalId: String, allow: Boolean): Int =
+    10_000 + ((approvalId.hashCode() and 0x0FFFFFFF) * 2) + if (allow) 0 else 1
+
+/** 按审批卡 ID 派生独立的点击跳转 requestCode，与批准/拒绝码段彻底错开。 */
+internal fun approvalOpenRequestCode(approvalId: String): Int =
+    0x4000_0000 + (approvalId.hashCode() and 0x0FFFFFFF)
+
+/** 判定 IPv4 地址是否为私有局域网网段（10/8、172.16/12、192.168/16），用于切网后识别过期路由器 DNS。 */
+internal fun isPrivateLanIpv4(ip: String): Boolean {
+    val parts = ip.trim().split('.')
+    if (parts.size != 4) return false
+    val a = parts[0].toIntOrNull() ?: return false
+    val b = parts[1].toIntOrNull() ?: return false
+    return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+}
+
 /** 获取首个 IPv4 DNS 地址（过滤带接口作用域后缀的 IPv6 地址，避免内核拼地址报错）。 */
-private fun systemDns(service: android.app.Service): String? = runCatching {
-    val cm = service.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+private fun systemDns(service: Service): String? = runCatching {
+    val cm = service.getSystemService(ConnectivityManager::class.java) ?: return null
     val net = cm.activeNetwork ?: return null
     val props = cm.getLinkProperties(net) ?: return null
-    props.dnsServers.firstOrNull { it is java.net.Inet4Address }?.hostAddress
+    props.dnsServers.firstOrNull { it is Inet4Address }?.hostAddress
 }.getOrNull()
 
 private fun readProcessPid(proc: Process): Int? = runCatching {

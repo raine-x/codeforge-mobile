@@ -441,7 +441,21 @@ class KernelApi(private val host: String, private val port: Int) {
             }
         }
 
-    data class ThinkingSpec(val steps: List<String> = emptyList(), val min: Int = 0, val max: Int = 0)
+    /**
+     * 当前生效模型的思考规格（/api/config 的 thinking）。
+     *
+     * - `mode`：`steps`（枚举档）/ `range`（token 预算数值域）/ `none`（不支持思考）；
+     * - `steps`：枚举档原值列表（内核 steps 元素是 `{value,label}` 对象，也兼容纯字符串）；
+     * - `default`：规格默认档原值（可能为空）。
+     */
+    data class ThinkingSpec(
+        val mode: String = "",
+        val steps: List<String> = emptyList(),
+        val default: String = "",
+        val min: Int = 0,
+        val max: Int = 0,
+        val step: Int = 1,
+    )
 
     /** 供应商完整信息（管理页要编辑，光有名字不够）。 */
     data class ProviderInfo(
@@ -510,18 +524,9 @@ class KernelApi(private val host: String, private val port: Int) {
     suspend fun deleteProvider(id: String): ApiResult<Unit> =
         post("/api/providers/delete", JSONObject().put("provider", id)) { }
 
-    /** GET /api/config 里的 thinking 规格（steps 档名 / range 数值域），驱动拉条。 */
+    /** GET /api/config 里的 thinking 规格（steps 档位 / range 数值域），驱动档位校验与拉条。 */
     suspend fun getThinkingSpec(): ApiResult<ThinkingSpec> =
-        get("/api/config") { body ->
-            val th = JSONObject(body).optJSONObject("thinking") ?: JSONObject()
-            val stepsArr = th.optJSONArray("steps")
-            ThinkingSpec(
-                steps = if (stepsArr == null) emptyList() else (0 until stepsArr.length())
-                    .map { stepsArr.optString(it) }.filter { it.isNotEmpty() },
-                min = th.optJSONObject("range")?.optInt("min", 0) ?: 0,
-                max = th.optJSONObject("range")?.optInt("max", 0) ?: 0,
-            )
-        }
+        get("/api/config") { body -> parseThinkingSpec(body) }
 
     /** POST /api/models/apply：把库里的模型应用到当前配置（切通道）。 */
     suspend fun applyModel(id: String): ApiResult<Unit> =
@@ -1621,6 +1626,80 @@ internal fun parseCostSummary(o: JSONObject): KernelApi.CostSummary = KernelApi.
     requests = o.optLong("requests", 0L),
     cacheHitPercent = o.optDouble("cache_hit_percent", 0.0),
 )
+
+/**
+ * 解析 `/api/config` 的 `thinking` 规格（纯函数，可 JVM 单测）。
+ *
+ * 内核 steps 元素是 `{value,label}` 对象（也兼容纯字符串）；旧实现直接 optString
+ * 会把整个对象序列化成键值文本，档位值永远对不上。
+ */
+internal fun parseThinkingSpec(body: String): KernelApi.ThinkingSpec {
+    val th = JSONObject(body).optJSONObject("thinking") ?: JSONObject()
+    val stepsArr = th.optJSONArray("steps")
+    val steps = if (stepsArr == null) emptyList() else (0 until stepsArr.length()).mapNotNull { i ->
+        val obj = stepsArr.optJSONObject(i)
+        val v = if (obj != null) obj.optString("value") else stepsArr.optString(i)
+        v.trim().takeIf { it.isNotEmpty() }
+    }
+    val range = th.optJSONObject("range")
+    return KernelApi.ThinkingSpec(
+        mode = th.optString("mode").trim(),
+        steps = steps,
+        default = th.optString("default").trim(),
+        min = range?.optInt("min", 0) ?: 0,
+        max = range?.optInt("max", 0) ?: 0,
+        step = th.optInt("step", 1).takeIf { it > 0 } ?: 1,
+    )
+}
+
+/**
+ * 选出本轮真正生效的思考档位原值（纯函数）。
+ *
+ * @phone 回合默认关闭思考：用户从未手动切过档位时用 `disable`（内核会转成显式
+ * `reasoning_effort:"none"` / `thinking.type:"disabled"`，避免 DeepSeek V4 这类
+ * 默认 high 的模型在每次定位、点按前都生成思维链）；用户手动切过档位则完全尊重所选。
+ */
+internal fun effectiveThinkingWire(selectedWire: String, selectedByUser: Boolean, phoneTurn: Boolean): String =
+    if (phoneTurn && !selectedByUser) "disable" else selectedWire
+
+/**
+ * 把界面档位原值解析成上行 `thinking` 字段（纯函数）。
+ *
+ * 关闭思考必须让内核收到明确的关闭值，不能落成「不下发」（不下发 = 交给上游默认，
+ * DeepSeek V4 这类模型默认开启思考且强度 high，等于没关）。内核 `ThinkingSpec.NormalizeThinking`
+ * 会把 steps 模式的 `disable` 规整成 `reasoning_effort: "none"`、range 模式规整成
+ * `thinking: {"type":"disabled"}`（见内核 `pkg/llm/thinking.go`）。
+ *
+ * - 规格缺失（旧内核/尚未拉到）时直接按档位原值下发；
+ * - `mode=none`（当前模型不支持思考）不下发；
+ * - `mode=range`（Anthropic）原值直传：关闭档 `disable` 由内核转成显式 disabled，
+ *   低/中/高/超高/最高 由内核按旧枚举映射为 budget_tokens；
+ * - `mode=steps`：关闭档优先取规格里可用的 `disable`/`none`，两者都不可用时仍下发
+ *   `disable` 由内核按默认档处理；其余档位只下发当前模型规格里真实存在的值，避免误关。
+ */
+internal fun resolveThinkingWire(selectedWire: String, spec: KernelApi.ThinkingSpec?): String {
+    val wire = selectedWire.trim().lowercase()
+    if (wire.isEmpty()) return ""
+    if (spec == null) return wire
+    return when (spec.mode.lowercase()) {
+        "none" -> ""
+        "range" -> wire
+        "steps" -> {
+            if (wire == "disable") {
+                when {
+                    "disable" in spec.steps -> "disable"
+                    "none" in spec.steps -> "none"
+                    else -> "disable"
+                }
+            } else if (spec.steps.isEmpty() || wire in spec.steps) {
+                wire
+            } else {
+                ""
+            }
+        }
+        else -> wire
+    }
+}
 
 /** 解析 `/api/cost` 的 models 数组（按模型聚合）。 */
 internal fun parseCostModels(arr: org.json.JSONArray): List<KernelApi.CostModel> =

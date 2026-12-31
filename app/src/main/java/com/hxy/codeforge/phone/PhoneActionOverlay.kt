@@ -14,12 +14,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.RoundedCorner
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -39,6 +42,9 @@ internal class PhoneActionOverlay(private val context: Context) {
     private var overlayView: OverlayCanvasView? = null
     private var attached = false
     private var lastStartupNonceShown = 0L
+    private var ballView: OverlayBallView? = null
+    private var ballHidden = false
+    private var steerInput: PhoneSteerInput? = null
 
     fun attach() {
         mainHandler.post {
@@ -70,6 +76,8 @@ internal class PhoneActionOverlay(private val context: Context) {
 
     fun detach() {
         mainHandler.post {
+            removeBall()
+            steerInput?.dismiss(restorePause = false)
             val view = overlayView ?: return@post
             overlayView = null
             attached = false
@@ -80,7 +88,10 @@ internal class PhoneActionOverlay(private val context: Context) {
 
     fun setTemporarilyHidden(hidden: Boolean) {
         val apply = Runnable {
+            ballHidden = hidden
             overlayView?.setTemporarilyHiddenState(hidden)
+            ballView?.setHiddenState(hidden)
+            steerInput?.setHiddenState(hidden)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             apply.run()
@@ -110,6 +121,8 @@ internal class PhoneActionOverlay(private val context: Context) {
                     transientNotice = "",
                     transientDurationMs = 0L,
                 )
+                removeBall()
+                steerInput?.dismiss(restorePause = false)
             }
             return
         }
@@ -130,6 +143,7 @@ internal class PhoneActionOverlay(private val context: Context) {
                 transientNotice = noticeToShow,
                 transientDurationMs = if (noticeToShow.isNotBlank()) 3800L else 0L,
             )
+            ensureBall(paused)
         }
     }
 
@@ -168,6 +182,305 @@ internal class PhoneActionOverlay(private val context: Context) {
         attach()
         mainHandler.post {
             overlayView?.showPreviewDemo()
+        }
+    }
+
+    /**
+     * 控制球随任务生命周期挂载/卸载：只在 `showOverlay` 且任务处于运行或暂停时存在，
+     * 与跑马灯共用截图前的临时隐藏开关（隐藏时必须同时置 NOT_TOUCHABLE，否则会吃掉该区域触摸）。
+     */
+    private fun ensureBall(paused: Boolean) {
+        var view = ballView
+        if (view == null) {
+            val dm = context.resources.displayMetrics
+            val density = dm.density
+            val created = OverlayBallView(context)
+            val lp = created.buildLayoutParams().apply {
+                x = (dm.widthPixels - created.collapsedSize).coerceAtLeast(0)
+                y = (dm.heightPixels * 0.46f).toInt().coerceIn(0, (dm.heightPixels - created.windowHeightPx).coerceAtLeast(0))
+            }
+            val added = runCatching { windowManager?.addView(created, lp) }.isSuccess
+            if (!added) return
+            ballView = created
+            view = created
+        }
+        view.updatePaused(paused)
+        view.setHiddenState(ballHidden)
+    }
+
+    private fun removeBall() {
+        val v = ballView ?: return
+        ballView = null
+        runCatching { windowManager?.removeViewImmediate(v) }
+    }
+
+    /** 打开悬浮转向输入卡：打开时暂停任务，提交文本经 steer 并入当前回合后恢复。 */
+    private fun openSteerInput() {
+        val input = steerInput ?: PhoneSteerInput(context).also { steerInput = it }
+        input.show()
+    }
+
+    /**
+     * 可拖动控制球：单击球体展开「暂停/继续」「急停」两个按钮，再单击收起。
+     * 独立成 `TYPE_ACCESSIBILITY_OVERLAY` 小窗，只占球的矩形区域，其余屏幕触摸不受影响。
+     */
+    private inner class OverlayBallView(context: Context) : View(context) {
+
+        private val density = context.resources.displayMetrics.density
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private val ballDiameter = 44f * density
+        private val windowHeight = (52f * density).toInt()
+        private val gap = 6f * density
+        private val steerWidth = 58f * density
+        private val pauseWidth = 64f * density
+        private val stopWidth = 62f * density
+        private val collapsedWidth = (52f * density).toInt()
+        private val expandedWidth = (collapsedWidth + gap + steerWidth + gap + pauseWidth + gap + stopWidth).toInt()
+
+        val collapsedSize: Int get() = collapsedWidth
+        val windowHeightPx: Int get() = windowHeight
+
+        private var expanded = false
+        private var paused = false
+
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var downLocalX = 0f
+        private var downLocalY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var dragging = false
+
+        private val clayColor = Color.rgb(217, 119, 87)
+        private val warmGoldColor = Color.rgb(246, 193, 119)
+        private val amberColor = Color.rgb(212, 154, 42)
+
+        private val ballFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(240, 30, 29, 27)
+        }
+        private val ballStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * density
+            color = clayColor
+        }
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = warmGoldColor
+        }
+        private val pauseBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(238, 44, 41, 36)
+        }
+        private val pauseStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+            color = clayColor
+        }
+        private val stopBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(242, 209, 67, 58)
+        }
+        private val btnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 12.5f * density
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        private val stopRect = RectF()
+        private val pauseRect = RectF()
+        private val steerRect = RectF()
+        private var ballCenterX = 0f
+        private var ballCenterY = 0f
+
+        init {
+            isClickable = true
+            contentDescription = "手机操控控制球"
+        }
+
+        fun buildLayoutParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+            collapsedWidth,
+            windowHeight,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        fun updatePaused(value: Boolean) {
+            if (paused != value) {
+                paused = value
+                invalidate()
+            }
+        }
+
+        fun setHiddenState(hidden: Boolean) {
+            visibility = if (hidden) INVISIBLE else VISIBLE
+            val lp = layoutParams as? WindowManager.LayoutParams ?: return
+            val newFlags = if (hidden) {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            if (lp.flags != newFlags) {
+                lp.flags = newFlags
+                runCatching { windowManager?.updateViewLayout(this, lp) }
+            }
+        }
+
+        private fun computeGeometry() {
+            ballCenterX = width - ballDiameter / 2f - 4f * density
+            ballCenterY = height / 2f
+            val stopRight = ballCenterX - ballDiameter / 2f - gap
+            stopRect.set(stopRight - stopWidth, 6f * density, stopRight, height - 6f * density)
+            val pauseRight = stopRect.left - gap
+            pauseRect.set(pauseRight - pauseWidth, 6f * density, pauseRight, height - 6f * density)
+            val steerRight = pauseRect.left - gap
+            steerRect.set(steerRight - steerWidth, 6f * density, steerRight, height - 6f * density)
+        }
+
+        private fun setExpanded(expand: Boolean) {
+            if (expanded == expand) return
+            expanded = expand
+            val lp = layoutParams as? WindowManager.LayoutParams ?: return
+            val oldW = if (lp.width > 0) lp.width else collapsedWidth
+            val newW = if (expand) expandedWidth else collapsedWidth
+            // 固定窗口右缘：展开向左延伸、收起向右收回，球体位置保持原地。
+            val dm = resources.displayMetrics
+            val right = lp.x + oldW
+            lp.x = (right - newW).coerceIn(0, (dm.widthPixels - newW).coerceAtLeast(0))
+            lp.width = newW
+            lp.height = windowHeight
+            runCatching { windowManager?.updateViewLayout(this, lp) }
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            computeGeometry()
+            ballStroke.color = if (paused) amberColor else clayColor
+            canvas.drawCircle(ballCenterX, ballCenterY, ballDiameter / 2f, ballFill)
+            canvas.drawCircle(ballCenterX, ballCenterY, ballDiameter / 2f - 1f * density, ballStroke)
+
+            // 运行中画暂停双竖条（提示可暂停）；暂停中画继续三角
+            if (paused) {
+                val r = 6.5f * density
+                val path = Path().apply {
+                    moveTo(ballCenterX - r * 0.6f, ballCenterY - r)
+                    lineTo(ballCenterX + r * 0.9f, ballCenterY)
+                    lineTo(ballCenterX - r * 0.6f, ballCenterY + r)
+                    close()
+                }
+                canvas.drawPath(path, iconPaint)
+            } else {
+                val barW = 3.6f * density
+                val barH = 14f * density
+                val gapHalf = 2.6f * density
+                val corner = 1.6f * density
+                val left = RectF(
+                    ballCenterX - gapHalf - barW, ballCenterY - barH / 2f,
+                    ballCenterX - gapHalf, ballCenterY + barH / 2f,
+                )
+                val right = RectF(
+                    ballCenterX + gapHalf, ballCenterY - barH / 2f,
+                    ballCenterX + gapHalf + barW, ballCenterY + barH / 2f,
+                )
+                canvas.drawRoundRect(left, corner, corner, iconPaint)
+                canvas.drawRoundRect(right, corner, corner, iconPaint)
+            }
+
+            if (!expanded) return
+            val corner = 26f * density
+            // 转向按钮：打开悬浮输入卡（打字/输入法语音），发送后并入当前回合
+            pauseStroke.color = clayColor
+            canvas.drawRoundRect(steerRect, corner, corner, pauseBg)
+            canvas.drawRoundRect(steerRect, corner, corner, pauseStroke)
+            drawCenteredText(canvas, "转向", steerRect)
+            pauseStroke.color = if (paused) amberColor else clayColor
+            canvas.drawRoundRect(pauseRect, corner, corner, pauseBg)
+            canvas.drawRoundRect(pauseRect, corner, corner, pauseStroke)
+            drawCenteredText(canvas, if (paused) "继续" else "暂停", pauseRect)
+            canvas.drawRoundRect(stopRect, corner, corner, stopBg)
+            drawCenteredText(canvas, "急停", stopRect)
+        }
+
+        private fun drawCenteredText(canvas: Canvas, text: String, rect: RectF) {
+            val fm = btnText.fontMetrics
+            val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(text, rect.centerX(), baseline, btnText)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val lp = layoutParams as? WindowManager.LayoutParams ?: return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    downLocalX = event.x
+                    downLocalY = event.y
+                    startX = lp.x
+                    startY = lp.y
+                    dragging = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) dragging = true
+                    if (dragging) {
+                        val dm = resources.displayMetrics
+                        lp.x = (startX + dx).toInt().coerceIn(0, (dm.widthPixels - width).coerceAtLeast(0))
+                        lp.y = (startY + dy).toInt().coerceIn(0, (dm.heightPixels - height).coerceAtLeast(0))
+                        runCatching { windowManager?.updateViewLayout(this, lp) }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragging) handleTap(downLocalX, downLocalY)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        private fun handleTap(x: Float, y: Float) {
+            if (!expanded) {
+                if (isInsideBall(x, y)) setExpanded(true)
+                return
+            }
+            when {
+                steerRect.contains(x, y) -> {
+                    setExpanded(false)
+                    openSteerInput()
+                }
+                stopRect.contains(x, y) -> {
+                    setExpanded(false)
+                    PhoneTaskController.stop("已在悬浮球急停")
+                }
+                pauseRect.contains(x, y) -> {
+                    setExpanded(false)
+                    if (paused) PhoneTaskController.resume() else PhoneTaskController.pause("已在悬浮球暂停")
+                }
+                else -> setExpanded(false)
+            }
+        }
+
+        private fun isInsideBall(x: Float, y: Float): Boolean {
+            val dx = x - ballCenterX
+            val dy = y - ballCenterY
+            val r = ballDiameter / 2f + 6f * density
+            return dx * dx + dy * dy <= r * r
         }
     }
 

@@ -47,6 +47,7 @@ class CodeForgeApp : Application() {
         )
         AppSettings.init(this)
         com.hxy.codeforge.phone.PhoneRuntime.init(this)
+        com.hxy.codeforge.netinspect.NetTrafficStore.init(this)
         EnvKit.cleanupOrphansAsync(this)
         EnvKit.ensureReady(this)
     }

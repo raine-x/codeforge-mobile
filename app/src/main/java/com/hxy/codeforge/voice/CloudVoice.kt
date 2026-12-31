@@ -66,7 +66,8 @@ class CloudVoiceEngine(private val context: Context) {
 
     fun start() {
         if (destroyed || listening) return
-        if (normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value).isBlank()) {
+        // 配了云端 Key 走云端；没配但已学过本地短语模板时也允许录音（命中短语可离线完成）
+        if (normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value).isBlank() && LocalPhraseKws.phrases().isEmpty()) {
             emitError("未配置云端语音 API Key（设置 → 语音输入）")
             return
         }
@@ -202,15 +203,51 @@ class CloudVoiceEngine(private val context: Context) {
                 emitError("没有录到声音")
             }
 
-            else -> scope.launch { transcribe(file) }
+            else -> scope.launch { handleRecorded(file) }
         }
     }
 
+    // 本地短语匹配 → 云端转写
+
+    /**
+     * 录完后的分流：先用用户自学的本地模板做短语匹配（零上传、无需网络），命中直接回传短语并删除音频；
+     * 未命中才走云端转写（成功后可顺手把这条短语学成模板，见 transcribe）。
+     */
+    private suspend fun handleRecorded(file: File) {
+        val pcm = readWavPcm(file)
+        if (pcm != null) {
+            val hit = LocalPhraseKws.match(pcm)
+            if (hit != null) {
+                file.delete()
+                main.post { onFinal?.invoke(hit) }
+                return
+            }
+        }
+        transcribe(file, pcm)
+    }
+
+    /** 读回刚录下的 16k 单声道 PCM16 WAV（跳过 44 字节头）供本地特征提取。 */
+    private fun readWavPcm(file: File): ShortArray? = runCatching {
+        val bytes = file.readBytes()
+        if (bytes.size <= 44) return@runCatching null
+        val count = (bytes.size - 44) / 2
+        if (count <= 0) return@runCatching null
+        ShortArray(count) { i ->
+            val lo = bytes[44 + i * 2].toInt() and 0xFF
+            val hi = bytes[44 + i * 2 + 1].toInt()
+            ((hi shl 8) or lo).toShort()
+        }
+    }.getOrNull()
+
     // 上传
 
-    private suspend fun transcribe(file: File) {
+    private suspend fun transcribe(file: File, pcm: ShortArray? = null) {
         try {
             val key = normalizeCloudSttApiKey(AppSettings.sttCloudApiKey.value)
+            if (key.isBlank()) {
+                emitError("未命中本地短语，且未配置云端语音 API Key（设置 → 语音输入）")
+                return
+            }
             val endpoint = buildCloudSttTranscriptionUrl(AppSettings.sttCloudBaseUrl.value)
             val model = AppSettings.sttCloudModel.value.trim()
                 .ifBlank { AppSettings.STT_CLOUD_DEFAULT_MODEL }
@@ -237,6 +274,8 @@ class CloudVoiceEngine(private val context: Context) {
                 if (cleaned.isBlank()) {
                     emitError("云端转写失败：返回内容里没有文字")
                 } else {
+                    // 自学：云端确认过的短语若通过门禁，顺手把这次音频存成本地模板，下次零上传命中
+                    LocalPhraseKws.maybeLearn(cleaned, pcm)
                     main.post { onFinal?.invoke(cleaned) }
                 }
             }

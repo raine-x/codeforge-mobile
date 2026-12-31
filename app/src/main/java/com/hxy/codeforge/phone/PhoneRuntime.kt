@@ -30,12 +30,25 @@ object PhoneRuntime {
     @Volatile
     var onStopAgentTurn: (() -> Unit)? = null
 
+    /** 由 ChatViewModel 注册：悬浮转向输入卡提交文本时调用，与聊天框发送走同一条 steer 通道。 */
+    @Volatile
+    var onSteerFromOverlay: ((String) -> Unit)? = null
+
+    /** 由 ChatViewModel 注册：悬浮转向输入卡的云端语音识别（开始 / 停止收口 / 取消）。 */
+    @Volatile
+    var startCloudVoice: (((String) -> Unit, (String) -> Unit) -> Unit)? = null
+    @Volatile
+    var stopCloudVoice: (() -> Unit)? = null
+    @Volatile
+    var cancelCloudVoice: (() -> Unit)? = null
+
     fun init(app: Application) {
         appContext = app
         PhoneControlPrefs.init(app)
         PhoneArtifactStore.init(app)
         PhoneTaskController.init(app)
         PhoneAppSkillStore.init(app)
+        PhoneRoutineStore.init(app)
         if (activeWorkspace.value.isBlank()) {
             activeWorkspace.value = EnvKit.inboxSpace(app).absolutePath
         }

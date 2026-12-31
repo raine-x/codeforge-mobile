@@ -71,7 +71,7 @@ fun EnvPackagesSection() {
         color = MaterialTheme.colorScheme.onSurface,
     )
     Text(
-        text = tr("装进 Linux 兼容环境（Alpine 仓库），装完内核即可直接运行对应语言。需要网络。"),
+        text = tr("安装至运行环境（需联网）。"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),

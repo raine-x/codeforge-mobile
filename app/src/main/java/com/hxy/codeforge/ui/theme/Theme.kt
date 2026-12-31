@@ -1,5 +1,9 @@
 package com.hxy.codeforge.ui.theme
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -18,13 +22,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 
 /**
  * 暖米色调品牌配色体系：
@@ -36,7 +43,7 @@ import androidx.compose.ui.unit.sp
 val Clay = Color(0xFFD97757)
 val ClayDeep = Color(0xFFB8552F)
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Clay,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFF6E8DE),
@@ -64,7 +71,7 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF8C2F1F),
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Clay,
     onPrimary = Color(0xFF2A1208),
     primaryContainer = Color(0xFF4A2A1B),
@@ -140,6 +147,9 @@ val SerifTitle = TextStyle(
     fontWeight = FontWeight.Bold,
 )
 
+/** 原始主题配色（未经背景图与手动文字色覆写），供设置弹层保持清晰可读不随背景文字色变淡。 */
+val LocalBaseColorScheme = staticCompositionLocalOf { LightColors }
+
 @Composable
 fun CodeForgeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -150,19 +160,25 @@ fun CodeForgeTheme(
         2 -> true
         else -> darkTheme
     }
-    MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
-        typography = AppTypography,
-        content = content,
-    )
+    val baseScheme = if (dark) DarkColors else LightColors
+    CompositionLocalProvider(LocalBaseColorScheme provides baseScheme) {
+        MaterialTheme(
+            colorScheme = baseScheme,
+            typography = AppTypography,
+            content = content,
+        )
+    }
 }
 
-/** 当前背景上的文字颜色覆盖值（null 表示跟随配色方案）。 */
+/** 当前背景上的手动文字颜色覆盖值（null 表示跟随用户当前主题配色）。 */
 val LocalAppTextColor = staticCompositionLocalOf<Color?> { null }
 
 /**
- * 外观背景层入口：加载自定义背景图并应用模糊、亮度与自适应文字色。
- * 按原图平均亮度 × 亮度百分比判定有效亮度（< 0.46 切白字并启用深色配色）。
+ * 外观背景层入口：按设备原生屏幕像素高清加载自定义背景图并应用模糊与亮度压暗。
+ *
+ * 关键边界：
+ * - 背景亮度（`backgroundBrightness`）**仅**作用于背景图片图层本身，绝不切换全局深/浅主题或令 UI 变色；
+ * - 只有用户手动指定 `textColorOverride` 时才覆写聊天文字颜色。
  */
 @Composable
 fun AppBackground(
@@ -175,46 +191,49 @@ fun AppBackground(
     val brightness = settings.backgroundBrightness.intValue.coerceIn(0, 200)
     val overrideSpec = settings.textColorOverride.value
 
-    val bitmap = remember(path) {
-        if (path.isBlank()) null else BackgroundImageCache.load(path)
+    val context = LocalContext.current
+    val targetLongEdge = remember(context) {
+        val dm = context.resources.displayMetrics
+        maxOf(dm.widthPixels, dm.heightPixels, 2560).coerceAtMost(3840)
     }
-    val luminance = remember(bitmap) {
-        bitmap?.let { BackgroundImageCache.luminance(it) }
-    }
-    // 亮度百分比作用在平均亮度上：100 = 原样
-    val effective = luminance?.let { (it * brightness / 100f).coerceIn(0f, 1f) }
-    val darkBackground = effective != null && effective < 0.46f
 
+    val bitmap = remember(path, targetLongEdge) {
+        if (path.isBlank()) null else BackgroundImageCache.load(path, targetLongEdge)
+    }
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     val manual = remember(overrideSpec) { parseColorSpec(overrideSpec) }
-    val textColor = manual ?: if (darkBackground) Color.White else null
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 有图时垫黑底：图片解码失败/尺寸不匹配时不会露出奇怪的白边
-            .background(if (bitmap == null) MaterialTheme.colorScheme.background else Color.Black),
+            // 有图时垫黑底：图片加载/裁切边界处不会露出白边
+            .background(if (imageBitmap == null) MaterialTheme.colorScheme.background else Color.Black),
     ) {
-        if (bitmap != null) {
+        if (imageBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (blurDp > 0) Modifier.blur(blurDp.dp) else Modifier),
             )
             if (brightness != 100) {
-                val scrim = if (brightness < 100) {
-                    Color.Black.copy(alpha = (100 - brightness) / 100f * 0.8f)
-                } else {
-                    Color.White.copy(alpha = (brightness - 100) / 100f * 0.6f)
-                }
+                val scrim = backgroundBrightnessScrim(brightness)
                 Box(modifier = Modifier.fillMaxSize().background(scrim))
             }
         }
 
-        CompositionLocalProvider(LocalAppTextColor provides textColor) {
-            val scheme = backgroundScheme(hasImage = bitmap != null, dark = darkBackground, textColor = textColor)
+        val baseScheme = MaterialTheme.colorScheme
+        val scheme = remember(baseScheme, imageBitmap != null, manual) {
+            resolveBackgroundScheme(
+                base = baseScheme,
+                hasImage = imageBitmap != null,
+                textColor = manual,
+            )
+        }
+        CompositionLocalProvider(LocalAppTextColor provides manual) {
             if (scheme != null) {
                 MaterialTheme(colorScheme = scheme) { content() }
             } else {
@@ -224,43 +243,48 @@ fun AppBackground(
     }
 }
 
+/** 仅作用于背景图片层的亮度遮罩（不作用于任何前景 UI）。 */
+internal fun backgroundBrightnessScrim(brightness: Int): Color {
+    val clamped = brightness.coerceIn(0, 200)
+    return if (clamped < 100) {
+        Color.Black.copy(alpha = (100 - clamped) / 100f * 0.8f)
+    } else {
+        Color.White.copy(alpha = (clamped - 100) / 100f * 0.6f)
+    }
+}
+
 /**
- * 背景图下的配色方案：透明底 + 半透明卡面 + 由文字色决定的正文色。
- * 返回 null 表示「不需要改配色」（没图、也没手动指定文字色）。
+ * 背景图与手动文字色下的配色合成：
+ * - 始终继承 [base]（严格保持用户当前的深/浅主题，绝不因背景亮度而翻转全界面颜色）；
+ * - 有背景图时仅将根 `background` 置透明并微调 `surface` 透明度以透出壁纸；
+ * - 仅当用户手动指定 [textColor] 时覆写文字颜色角色。
  */
-@Composable
-private fun backgroundScheme(hasImage: Boolean, dark: Boolean, textColor: Color?): ColorScheme? {
+internal fun resolveBackgroundScheme(
+    base: ColorScheme,
+    hasImage: Boolean,
+    textColor: Color?,
+): ColorScheme? {
     if (!hasImage && textColor == null) return null
-    if (hasImage && dark) {
-        return DarkColors.copy(
-            background = Color.Transparent,
-            surface = DarkColors.surface.copy(alpha = 0.92f),
-            surfaceVariant = DarkColors.surfaceVariant.copy(alpha = 0.86f),
-            onBackground = textColor ?: DarkColors.onBackground,
-            onSurface = textColor ?: DarkColors.onSurface,
-            onSurfaceVariant = textColor?.copy(alpha = 0.72f) ?: DarkColors.onSurfaceVariant,
-        )
-    }
+    var out = base
     if (hasImage) {
-        return LightColors.copy(
+        out = out.copy(
             background = Color.Transparent,
-            surface = LightColors.surface.copy(alpha = 0.92f),
-            surfaceVariant = LightColors.surfaceVariant.copy(alpha = 0.88f),
-            onBackground = textColor ?: LightColors.onBackground,
-            onSurface = textColor ?: LightColors.onSurface,
-            onSurfaceVariant = textColor?.copy(alpha = 0.72f) ?: LightColors.onSurfaceVariant,
+            surface = base.surface.copy(alpha = 0.92f),
+            surfaceVariant = base.surfaceVariant.copy(alpha = 0.88f),
         )
     }
-    // 只有手动文字色：只改文字，卡面保持原配色
-    val base = MaterialTheme.colorScheme
-    return base.copy(
-        onBackground = textColor ?: base.onBackground,
-        onSurface = textColor ?: base.onSurface,
-    )
+    if (textColor != null) {
+        out = out.copy(
+            onBackground = textColor,
+            onSurface = textColor,
+            onSurfaceVariant = textColor.copy(alpha = 0.76f),
+        )
+    }
+    return out
 }
 
 /** 解析 `#RRGGBB` / `#AARRGGBB` / `RRGGBB`；空串或非法值返回 null。 */
-private fun parseColorSpec(spec: String): Color? {
+internal fun parseColorSpec(spec: String): Color? {
     val t = spec.trim().removePrefix("#")
     return when (t.length) {
         6 -> t.toLongOrNull(16)?.let { Color(0xFF000000L or it) }
@@ -270,45 +294,128 @@ private fun parseColorSpec(spec: String): Color? {
 }
 
 /**
- * 背景图缓存：只留一张（设置里同时只有一个背景图）。
- *
- * 解码在主线程做，但带 `inSampleSize` 降到 1440px 以内，一张普通手机照片
- * 几毫秒到几十毫秒，且只在 path 变化时发生一次 —— 不值得为它引 Coil。
+ * 计算高清壁纸采样倍率（2 的幂）：
+ * 仅当继续减半后仍不低于屏幕原生目标长边 [targetLongEdge] 时才增大 `inSampleSize`，
+ * 避免 2K/1.5K 竖屏壁纸被过度降采到 360×800 后拉伸糊屏，同时拦住超大原图 OOM。
  */
-private object BackgroundImageCache {
-    private var cachedPath: String? = null
-    private var cached: android.graphics.Bitmap? = null
+internal fun computeBackgroundSampleSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetLongEdge: Int,
+    maxPixels: Long = 16_000_000L,
+): Int {
+    if (srcWidth <= 0 || srcHeight <= 0) return 1
+    val safeTarget = targetLongEdge.coerceAtLeast(1080)
+    var sample = 1
+    val srcLong = maxOf(srcWidth, srcHeight)
+    // 只有下采样后仍能覆盖完整屏幕像素（>= safeTarget）才减半
+    while (srcLong / (sample * 2) >= safeTarget) {
+        sample *= 2
+    }
+    // 防 1 亿像素原图触发 OOM：若像素总量仍超上限再保守增大采样
+    while ((srcWidth.toLong() / sample) * (srcHeight.toLong() / sample) > maxPixels) {
+        sample *= 2
+    }
+    return sample.coerceAtLeast(1)
+}
 
-    fun load(path: String): android.graphics.Bitmap? {
-        if (path == cachedPath) return cached
+/**
+ * 高清背景图单实例缓存：
+ * - 以 `(path, lastModified, length, targetLongEdge)` 作为完整缓存键，换图秒刷不读旧图；
+ * - 强制 `ARGB_8888` + `inScaled = false` + `ExifInterface` 旋转纠偏，还原 1:1 屏幕清晰度；
+ * - 供 [AppBackground] 与外观实时预览共享同一份 Bitmap，不双倍占内存。
+ */
+internal object BackgroundImageCache {
+    private data class CacheKey(
+        val path: String,
+        val lastModified: Long,
+        val length: Long,
+        val targetLongEdge: Int,
+    )
+
+    private var cachedKey: CacheKey? = null
+    private var cached: Bitmap? = null
+
+    @Synchronized
+    fun load(path: String, targetLongEdge: Int = 2560): Bitmap? {
+        val file = File(path)
+        if (!file.isFile) {
+            cachedKey = null
+            cached = null
+            return null
+        }
+        val key = CacheKey(path, file.lastModified(), file.length(), targetLongEdge)
+        if (key == cachedKey && cached?.isRecycled == false) return cached
+
         val decoded = runCatching {
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(path, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > 1440 || bounds.outHeight / sample > 1440) sample *= 2
-            android.graphics.BitmapFactory.decodeFile(
-                path,
-                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
-            )
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            val sample = computeBackgroundSampleSize(bounds.outWidth, bounds.outHeight, targetLongEdge)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+            }
+            val raw = BitmapFactory.decodeFile(path, opts) ?: return@runCatching null
+            applyExifOrientation(path, raw)
         }.getOrNull()
-        cachedPath = path
+
+        cachedKey = key
         cached = decoded
         return decoded
     }
 
-    /** 平均亮度 0..1：缩到 16×16 再算，不逐像素扫整张图。 */
-    fun luminance(bitmap: android.graphics.Bitmap): Float {
-        val small = android.graphics.Bitmap.createScaledBitmap(bitmap, 16, 16, true)
-        val pixels = IntArray(16 * 16)
-        small.getPixels(pixels, 0, 16, 0, 0, 16, 16)
-        var sum = 0f
-        for (p in pixels) {
-            val r = (p shr 16) and 0xFF
-            val g = (p shr 8) and 0xFF
-            val b = p and 0xFF
-            sum += (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+    /** 读取原图分辨率（仅读头不解码像素，用于外观页展示清晰度信息）。 */
+    fun readDimensions(path: String): Pair<Int, Int>? = runCatching {
+        if (path.isBlank() || !File(path).isFile) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val exifOrientation = runCatching {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        if (exifOrientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            exifOrientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            exifOrientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            exifOrientation == ExifInterface.ORIENTATION_TRANSVERSE
+        ) {
+            bounds.outHeight to bounds.outWidth
+        } else {
+            bounds.outWidth to bounds.outHeight
         }
-        if (small !== bitmap) small.recycle()
-        return sum / pixels.size
+    }.getOrNull()
+
+    private fun applyExifOrientation(path: String, src: Bitmap): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return src
+        }
+        return runCatching {
+            val transformed = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+            if (transformed !== src) src.recycle()
+            transformed
+        }.getOrDefault(src)
     }
 }

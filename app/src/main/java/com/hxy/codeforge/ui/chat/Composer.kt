@@ -891,7 +891,7 @@ fun Composer(
                     Spacer(Modifier.width(6.dp))
                     ModelPill(
                         model = model,
-                        thinkingLabel = tr(ThinkingLevel.entries[thinkingIndex].label),
+                        thinkingLabel = tr(ThinkingLevel.fromIndex(thinkingIndex).label),
                         titleColor = palette.text,
                         subColor = palette.secondary,
                         onClick = { sheet = "model" },

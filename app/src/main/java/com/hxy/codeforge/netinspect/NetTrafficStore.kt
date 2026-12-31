@@ -1,5 +1,7 @@
 package com.hxy.codeforge.netinspect
 
+import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,17 +15,34 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 进程级只读流量环形存储、事件流与聚合分析中心（不依赖 Compose / Android UI）。
+ * 进程级只读流量环形存储、配置持久化、事件流与聚合分析中心（不依赖 Compose / Android UI）。
  */
 object NetTrafficStore {
+
+    private const val PREFS_NAME = "net_inspect_prefs"
+    private const val KEY_SCOPE = "scope"
+    private const val KEY_ALLOWED_PKGS = "allowed_packages"
+    private const val KEY_CONTINUOUS_WATCH = "continuous_ai_watch"
+    private const val KEY_WATCH_APP = "watch_app_filter"
+    private const val KEY_WATCH_HOST = "watch_host_filter"
+    private const val KEY_USER_WANT_RUNNING = "user_want_running"
 
     private const val MAX_FLOWS = 3000
     private val lock = Any()
     private val seq = AtomicLong(0L)
     private val flowsById = LinkedHashMap<Long, NetFlowRecord>(256)
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    private val userWantRunning = AtomicBoolean(false)
+
+    /** 前台 ChatViewModel 与无 UI 后台 CoreService 共享的增量分析游标，杜绝重复分析同一批流。 */
+    val lastAutoAnalyzedFlowId = AtomicLong(0L)
 
     private val _state = MutableStateFlow(NetCaptureState())
     val state: StateFlow<NetCaptureState> = _state.asStateFlow()
@@ -35,9 +54,46 @@ object NetTrafficStore {
     )
     val flowEvents: SharedFlow<NetFlowRecord> = _flowEvents.asSharedFlow()
 
+    /** 装载持久化的抓包范围与持续监测配置，确保 `START_STICKY` 进程复活后不丢目标而误自停。 */
+    fun init(context: Context) {
+        synchronized(lock) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            val savedScope = runCatching {
+                NetCaptureScope.valueOf(sp.getString(KEY_SCOPE, null) ?: NetCaptureScope.SELECTED_APPS.name)
+            }.getOrDefault(NetCaptureScope.SELECTED_APPS)
+            val savedAllowed = sp.getStringSet(KEY_ALLOWED_PKGS, emptySet()).orEmpty().toSet()
+            val savedWatch = sp.getBoolean(KEY_CONTINUOUS_WATCH, false)
+            val savedWatchApp = sp.getString(KEY_WATCH_APP, null).orEmpty()
+            val savedWatchHost = sp.getString(KEY_WATCH_HOST, null).orEmpty()
+            userWantRunning.set(sp.getBoolean(KEY_USER_WANT_RUNNING, false))
+            _state.value = _state.value.copy(
+                scope = savedScope,
+                allowedPackages = savedAllowed,
+                continuousAiWatch = savedWatch,
+                watchAppFilter = savedWatchApp,
+                watchHostFilter = savedWatchHost,
+            )
+        }
+    }
+
+    fun isUserWantRunning(): Boolean = userWantRunning.get()
+
+    fun setUserWantRunning(want: Boolean, sync: Boolean = false) {
+        userWantRunning.set(want)
+        val editor = prefs?.edit()?.putBoolean(KEY_USER_WANT_RUNNING, want) ?: return
+        if (sync) editor.commit() else editor.apply()
+    }
+
     fun updateScope(scope: NetCaptureScope, allowedPackages: Set<String> = _state.value.allowedPackages) {
         synchronized(lock) {
-            _state.value = _state.value.copy(scope = scope, allowedPackages = allowedPackages)
+            val clean = allowedPackages.toSet()
+            _state.value = _state.value.copy(scope = scope, allowedPackages = clean)
+            prefs?.edit()
+                ?.putString(KEY_SCOPE, scope.name)
+                ?.putStringSet(KEY_ALLOWED_PKGS, clean)
+                ?.apply()
         }
     }
 
@@ -47,11 +103,18 @@ object NetTrafficStore {
         hostFilter: String = _state.value.watchHostFilter,
     ) {
         synchronized(lock) {
+            val cleanApp = appFilter.trim()
+            val cleanHost = hostFilter.trim()
             _state.value = _state.value.copy(
                 continuousAiWatch = enabled,
-                watchAppFilter = appFilter.trim(),
-                watchHostFilter = hostFilter.trim(),
+                watchAppFilter = cleanApp,
+                watchHostFilter = cleanHost,
             )
+            prefs?.edit()
+                ?.putBoolean(KEY_CONTINUOUS_WATCH, enabled)
+                ?.putString(KEY_WATCH_APP, cleanApp)
+                ?.putString(KEY_WATCH_HOST, cleanHost)
+                ?.apply()
         }
     }
 

@@ -9,23 +9,33 @@ import com.hxy.codeforge.core.CoreEvent
 import com.hxy.codeforge.core.CoreService
 import com.hxy.codeforge.core.CoreTransport
 import com.hxy.codeforge.core.EnvKit
-import com.hxy.codeforge.core.HttpCoreTransport
 import com.hxy.codeforge.core.KernelApi
 import com.hxy.codeforge.core.KernelState
 import com.hxy.codeforge.core.LiveTransport
+import com.hxy.codeforge.core.MessageOptions
 import com.hxy.codeforge.core.ModelPresets
 import com.hxy.codeforge.core.NOTICE_COMPRESS_DONE
 import com.hxy.codeforge.core.NOTICE_COMPRESS_START
 import com.hxy.codeforge.core.PluginInstaller
 import com.hxy.codeforge.core.PluginSkills
+import com.hxy.codeforge.core.effectiveThinkingWire
+import com.hxy.codeforge.core.resolveThinkingWire
 import com.hxy.codeforge.netinspect.NetCaptureService
 import com.hxy.codeforge.netinspect.NetTrafficStore
 import com.hxy.codeforge.netinspect.TrafficSkillDeployer
+import com.hxy.codeforge.phone.PhoneAppSkillStore
 import com.hxy.codeforge.phone.PhoneControlPrefs
+import com.hxy.codeforge.phone.PhoneObservationService
+import com.hxy.codeforge.phone.PhoneQuickCommands
+import com.hxy.codeforge.phone.PhoneRoutineStore
 import com.hxy.codeforge.phone.PhoneRuntime
 import com.hxy.codeforge.phone.PhoneSkillDeployer
 import com.hxy.codeforge.phone.PhoneTaskController
+import com.hxy.codeforge.phone.PhoneTaskStatus
+import com.hxy.codeforge.phone.PhoneToolDispatcher
 import com.hxy.codeforge.phone.VisionModelConfig
+import org.json.JSONArray
+import org.json.JSONObject
 import com.hxy.codeforge.model.BuiltinPluginInfo
 import com.hxy.codeforge.model.InstallVersionRelation
 import com.hxy.codeforge.model.InstalledPlugin
@@ -38,6 +48,7 @@ import com.hxy.codeforge.model.ApprovalCard
 import com.hxy.codeforge.model.ActionPanelState
 import com.hxy.codeforge.ui.browser.ElementInsert
 import com.hxy.codeforge.ui.browser.PickedElement
+import com.hxy.codeforge.ui.chat.ThinkingLevel
 import com.hxy.codeforge.model.BackgroundTask
 import com.hxy.codeforge.model.ChatMessage
 import com.hxy.codeforge.model.ContextUsage
@@ -53,6 +64,8 @@ import com.hxy.codeforge.model.ToolCall
 import com.hxy.codeforge.model.ToolState
 import com.hxy.codeforge.model.TreeEntry
 import com.hxy.codeforge.ui.settings.AppSettings
+import com.hxy.codeforge.voice.CloudVoiceEngine
+import com.hxy.codeforge.voice.LocalPhraseKws
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,6 +85,12 @@ import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
 import com.hxy.codeforge.ui.common.tr
 import com.hxy.codeforge.ui.common.trf
+
+/**
+ * 流式增量（Delta / Thinking）的合帧窗口。内核对上游每个分片各发一帧，每秒几十上百条；
+ * 攒满一个窗口再合并折叠，界面重组降到每秒十几次。60ms 内眼见仍是连续吐字（P-071）。
+ */
+private const val STREAM_BATCH_WINDOW_MS = 60L
 
 /** 界面全部状态。单一数据源，UI 只读不写。 */
 data class ChatUiState(
@@ -104,7 +123,9 @@ data class ChatUiState(
     val models: List<KernelApi.ModelEntry> = emptyList(),
     /** 供应商名单（/api/providers/list）。 */
     val providers: List<String> = emptyList(),
-    /** 思考强度规格（config.thinking.steps）；空 = 内核没给，弹层用固定五档。 */
+    /** 思考强度规格（config.thinking）；null = 内核没给，下发时按档位原值兜底。 */
+    val thinkingSpec: KernelApi.ThinkingSpec? = null,
+    /** 思考强度规格里的档位原值列表（thinkingSpec.steps 的扁平副本）。 */
     val thinkingSteps: List<String> = emptyList(),
     /** 已归档会话（侧栏折叠组，展开时拉取）。 */
     val archivedSessions: List<SessionItem> = emptyList(),
@@ -119,7 +140,7 @@ data class ChatUiState(
     val kernelConfig: KernelConfigSummary? = null,
     /** 子智能体策略（设置页）。 */
     val subagentPolicy: SubagentPolicy? = null,
-    /** 内置插件 @ 补全（token=真实触发词/回落映射, 显示名, 启用），Ready 后拉取。 */
+    /** 内置插件 @ 补全（token=内核下发的触发词, 显示名, 启用），Ready 后拉取。 */
     val builtinPlugins: List<Triple<String, String, Boolean>> = emptyList(),
     /** 内置插件完整信息（用途/使用场景说明）；[builtinPlugins] 保留给 Composer 的 @ 补全。 */
     val builtinPluginInfos: List<BuiltinPluginInfo> = emptyList(),
@@ -297,6 +318,9 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     internal var awaitingHistoryFor: String? = null
     // 按 sessionId 缓冲后台运行中会话尚未落盘的流式助手消息，切回该会话时无缝还原。
     internal val inFlightBySession = mutableMapOf<String, ChatMessage>()
+    // 当前会话的流式增量合帧窗口：先攒在这里，定时或遇顺序屏障时由 flushStreamBatch 合并折叠
+    private val pendingStream = ArrayList<CoreEvent>(16)
+    private var streamFlushJob: Job? = null
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
     private val seq = AtomicInteger(0)
@@ -320,6 +344,10 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         val attachments: List<String>,
         val bubbleText: String,
         val targetSessionId: String = "",
+        /** 是否 @phone 手机操控回合（默认关闭思考的判据）。 */
+        val phoneTurn: Boolean = false,
+        /** 发送瞬间已在本地执行的确定性指令备注（非空时拼进上行文本，让模型只核验不重复执行）。 */
+        val localNote: String = "",
     )
 
     /**
@@ -371,13 +399,54 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     // （全部访问都在 viewModelScope 的主线程协程里，无需并发保护）。
     private val approvalSessions = mutableMapOf<String, String>()
 
-    // 流量持续监测已分析游标：仅在新增流量 ID 超过此值且当前会话空闲时自动触发增量分析
-    private var lastAutoAnalyzedFlowId = 0L
+    /** 悬浮转向输入卡当前占用的云端语音引擎（同一时间只允许一路录音）。 */
+    private var phoneVoiceEngine: CloudVoiceEngine? = null
+
+    // 流量持续监测已分析游标：与 CoreService 无 UI 后台兜底共用进程级原子游标，防前后台切换重复分析
+    private var lastAutoAnalyzedFlowId: Long
+        get() = NetTrafficStore.lastAutoAnalyzedFlowId.get()
+        set(value) {
+            NetTrafficStore.lastAutoAnalyzedFlowId.set(value)
+        }
     // 用户在 VPN 尚未启动时发送了「@流量分析 持续监测」：待 AI 自动申请打开 VPN 就绪后自动激活持续监测
     private var pendingContinuousTrafficWatch = false
 
     init {
+        LiveTransport.uiAttached = true
         PhoneRuntime.onStopAgentTurn = { stop() }
+        // 极小本地语音短语匹配：模板与技能库同目录；只有能解析成确定性手机指令的短句才学成模板
+        LocalPhraseKws.init(java.io.File(getApplication<android.app.Application>().filesDir, "phone_control"))
+        LocalPhraseKws.learnGate = { text ->
+            PhoneControlPrefs.config.value.masterEnabled && PhoneQuickCommands.parse(text) != null
+        }
+        PhoneRuntime.onSteerFromOverlay = { text ->
+            val t = text.trim()
+            // 只在本回合仍在运行时接受转向（悬浮输入卡本身只在任务运行/暂停时可见）；
+            // steer() 内部先试本地确定性指令，未命中才并入内核
+            if (t.isNotEmpty() && _state.value.running) steer(t)
+        }
+        PhoneRuntime.startCloudVoice = { onFinal, onError ->
+            phoneVoiceEngine?.cancel()
+            val engine = CloudVoiceEngine(getApplication())
+            phoneVoiceEngine = engine
+            engine.onFinal = { text ->
+                if (phoneVoiceEngine === engine) phoneVoiceEngine = null
+                onFinal(text)
+                engine.destroy()
+            }
+            engine.onError = { msg ->
+                if (phoneVoiceEngine === engine) phoneVoiceEngine = null
+                onError(msg)
+                engine.destroy()
+            }
+            engine.start()
+        }
+        PhoneRuntime.stopCloudVoice = { phoneVoiceEngine?.stop() }
+        PhoneRuntime.cancelCloudVoice = {
+            phoneVoiceEngine?.cancel()
+            phoneVoiceEngine?.destroy()
+            phoneVoiceEngine = null
+        }
         refreshInstalledPlugins()
         viewModelScope.launch {
             PhoneTaskController.state
@@ -526,7 +595,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         )
         if (newFlows.isEmpty()) return
         val nextCursor = maxOf(tState.latestFlowId, newFlows.maxOf { it.id })
-        lastAutoAnalyzedFlowId = nextCursor
+        if (!NetTrafficStore.lastAutoAnalyzedFlowId.compareAndSet(prevId, nextCursor)) return
         val filterParts = buildList {
             if (tState.watchAppFilter.isNotBlank()) add("app_query=\"${tState.watchAppFilter}\"")
             if (tState.watchHostFilter.isNotBlank()) add("host_query=\"${tState.watchHostFilter}\"")
@@ -545,16 +614,17 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     private suspend fun onKernelState(kernel: KernelState) {
         when (kernel) {
             is KernelState.Ready -> {
-                // 内核崩溃重启会换随机端口：端口变了要换绑新连接
+                // 内核崩溃重启会换随机端口：端口变了由进程级 LiveTransport 换绑新连接；
+                // Activity 重建时端口未变，直接无感复用已连通的进程级长连接（不断流、不重连）。
                 if (boundKind != BoundKind.Kernel || boundPort != kernel.port) {
-                    transport?.disconnect()
                     boundKind = BoundKind.Kernel
                     boundPort = kernel.port
                     kernelWorkspace = ""
                     awaitingHistoryFor = null
                     inFlightBySession.clear()
-                    _state.update { it.copy(connected = false, banner = null) }
-                    bind(HttpCoreTransport(host = "127.0.0.1", port = kernel.port))
+                    val shared = LiveTransport.ensureConnected(kernel.port)
+                    _state.update { it.copy(connected = shared.isConnected, banner = null) }
+                    bind(shared)
                     // REST 客户端随端口重建，并预拉设置页要展示的两份摘要
                     initKernelApi(kernel.port)
                 }
@@ -678,20 +748,33 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         installBuiltinSkills(root)
     }
 
-    /** 绑定传输层：开始收事件并建立连接。内核重启换端口时也会走到这里。 */
+    /** 绑定进程级传输层：订阅事件并同步前后台状态；若传输层已连通（如 Activity 重建恢复），立即拉平会话与流式态。 */
     private fun bind(t: CoreTransport) {
         transport = t
         // 登记进进程级 holder：通知栏审批快操作经它发决定（不依赖本 ViewModel 是否存活）
         LiveTransport.current = t
-        // 重连或换绑后同步当前会话 id，防止上行携带空 id 误建新会话
-        _state.value.currentSessionId.takeIf { it.isNotBlank() }?.let { t.setCurrentSession(it) }
+        val sid = _state.value.currentSessionId.ifBlank { AppSettings.lastSessionId.value }
+        if (sid.isNotBlank()) t.setCurrentSession(sid)
         eventsJob?.cancel()
         eventsJob = viewModelScope.launch { t.events.collect(::onEvent) }
-        // 连接前的可见性变化补发给新 transport（onOpen 用它上报首帧）
-        if (t is HttpCoreTransport) {
-            t.sendVisibility(AppVisibility.hidden.value)
-        }
+        // 同步前后台可见性（首次建连会在 onOpen 补发，复用长连接时即时生效）
+        t.sendVisibility(AppVisibility.hidden.value)
         t.connect()
+        if (t.isConnected) {
+            didColdStartLoad = true
+            val isActiveRunning = sid.isNotBlank() && sid in LiveTransport.activeRunningSessions.value
+            _state.update { it.copy(connected = true, running = isActiveRunning, banner = null) }
+            t.listSessions()
+            if (sid.isNotBlank()) {
+                t.pullTodos()
+                if (isActiveRunning) {
+                    val lastSeq = t.lastSeqFor(sid)
+                    if (lastSeq > 0L) t.replay(sid, lastSeq) else requestLoadSession(sid)
+                } else {
+                    requestLoadSession(sid)
+                }
+            }
+        }
     }
 
     /**
@@ -765,7 +848,6 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                     is CoreEvent.Thinking -> e.sessionId
                     is CoreEvent.ToolStart -> e.sessionId
                     is CoreEvent.ToolEnd -> e.sessionId
-                    else -> ""
                 }
                 if (sid.isNotBlank()) {
                     foldInFlightEvent(inFlightBySession[sid], e, ::nextMsgId, System.currentTimeMillis())
@@ -854,14 +936,22 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             handleBackgroundEvent(event)
             return
         }
+        // 流式增量不逐帧折叠：攒满一个窗口再合并，否则界面会以内核发帧的频率重组（P-071）
+        if (event is CoreEvent.Delta || event is CoreEvent.Thinking) {
+            pendingStream.add(event)
+            if (streamFlushJob?.isActive != true) {
+                streamFlushJob = viewModelScope.launch {
+                    delay(STREAM_BATCH_WINDOW_MS)
+                    streamFlushJob = null
+                    flushStreamBatch()
+                }
+            }
+            return
+        }
+        // 其余事件都是顺序屏障（idle / 工具 / 切会话 / 重连）：先落盘窗口里的增量再处理它，
+        // 否则 Idle 先清掉 streaming，窗口里的增量迟到后会另起一条永远「在流式」的消息。
+        flushStreamBatch()
         when (event) {
-            // 被打断 / 被新任务取代的那一轮收尾：**只交耗时，不动运行态** ——
-            // 内核随后会发 idle 清掉新任务的忙状态，这里若当结束处理会误杀正在跑的新一轮。
-            is CoreEvent.WorkDone -> Unit
-
-            // 本轮用户输入已入内核历史：界面在发送时已画乐观气泡，这里再画一次会重复。
-            is CoreEvent.UserInput -> Unit
-
             is CoreEvent.Ready -> {
                 if (event.workspace.isNotBlank()) {
                     kernelWorkspace = event.workspace
@@ -1113,11 +1203,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 }
             }
 
-            is CoreEvent.Delta -> {
-                appendAssistantText(event.text)
-            }
-
-            is CoreEvent.Thinking -> appendThinking(event.text)
+            // Delta / Thinking 在 onEvent 入口合帧，统一由 flushStreamBatch 折叠
+            is CoreEvent.Delta, is CoreEvent.Thinking -> Unit
 
             is CoreEvent.ToolStart -> upsertTool(
                 ToolCall(
@@ -1248,10 +1335,37 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             is CoreEvent.Warning -> _state.update {
                 it.copy(banner = Banner(event.message, isError = false))
             }
+
+            // 被打断 / 被新任务取代的那一轮收尾：**只交耗时，不动运行态** ——
+            // 内核随后会发 idle 清掉新任务的忙状态，这里若当结束处理会误杀正在跑的新一轮。
+            is CoreEvent.WorkDone -> Unit
+
+            // 本轮用户输入已入内核历史：界面在发送时已画乐观气泡，这里再画一次会重复。
+            is CoreEvent.UserInput -> Unit
+
         }
     }
 
     private fun nextMsgId(): String = "m-${seq.incrementAndGet()}"
+
+    /**
+     * 落盘合帧窗口里的流式增量：相邻同类增量先合并（[mergeStreamBatch]），再按原顺序折叠。
+     * 一批通常只有一种类型，所以一个窗口一般只触发一次状态更新。
+     */
+    private fun flushStreamBatch() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        if (pendingStream.isEmpty()) return
+        val batch = pendingStream.toMutableList()
+        pendingStream.clear()
+        for (e in mergeStreamBatch(batch)) {
+            when (e) {
+                is CoreEvent.Delta -> appendAssistantText(e.text)
+                is CoreEvent.Thinking -> appendThinking(e.text)
+                else -> Unit
+            }
+        }
+    }
 
     /** 助手正文增量：纯折叠见 [foldAssistantText]（ChatStateFold.kt）。 */
     private fun appendAssistantText(text: String) {
@@ -1302,10 +1416,15 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             toast(msg)
             return
         }
-        if (mentionsPhone && PhoneControlPrefs.config.value.masterEnabled) {
-            PhoneTaskController.activateForPhoneTurn(trimmed)
-        } else {
-            PhoneTaskController.prepareForTurn(trimmed)
+        // 运行中的消息会走 steer 分流：此时不能 prepareForTurn/activateForPhoneTurn，
+        // 否则会把进行中的手机操控任务重置成 IDLE 并清掉授权，转向后的 phone.* 调用全被拒。
+        // 转向对手机操控状态的同步统一交给 steer() 里的 PhoneTaskController.applySteer。
+        if (!_state.value.running) {
+            if (mentionsPhone && PhoneControlPrefs.config.value.masterEnabled) {
+                PhoneTaskController.activateForPhoneTurn(trimmed)
+            } else {
+                PhoneTaskController.prepareForTurn(trimmed)
+            }
         }
         if (needsTrafficMcp(trimmed) && _state.value.permissionMode == PermissionMode.ReadOnly) {
             toast(tr("当前为只读权限模式，如需调用流量分析工具请切换为「询问」或「自主」模式"), isError = false)
@@ -1366,6 +1485,13 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         }
         clearEdit()
 
+        // @phone 纯确定性指令：发送瞬间就在本地执行（不等模型规划），再带备注交给内核核验
+        val quickNote = if (mentionsPhone && PhoneControlPrefs.config.value.masterEnabled) {
+            runQuickCommandNow(trimmed)
+        } else {
+            null
+        }
+
         val bubbleText = trimmed.ifEmpty {
             attachments.joinToString(" ") { "📎 ${it.substringAfterLast('/')}" }
         }
@@ -1374,7 +1500,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         // 若正在新建会话（newSessionGate != null），目标 id 留空交由 awaitSession 等新 id；
         // 否则在此刻立即锁定当前会话 id，防止异步上传期间切会话导致串台。
         val lockedSid = if (newSessionGate != null) "" else _state.value.currentSessionId
-        enqueueSend(PendingSend(wireText, attachments, bubbleText, lockedSid))
+        enqueueSend(PendingSend(wireText, attachments, bubbleText, lockedSid, phoneTurn = mentionsPhone && PhoneControlPrefs.config.value.masterEnabled, localNote = quickNote.orEmpty()))
     }
 
     /**
@@ -1509,10 +1635,24 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
             }
             appendNoteBeforeInjectedMarkers(req.text, note)
         }
+        // @phone 回合先看有没有可回放的经验模板（本地执行），再交给内核；
+        // 发送瞬间已本地执行过的确定性指令不再走回放，只把备注带给模型核验
+        val replayNote = if (req.phoneTurn && req.localNote.isBlank()) {
+            _state.update { it.copy(pendingStage = tr("正在按历史经验回放…")) }
+            runRoutineReplay(req.bubbleText)
+        } else {
+            null
+        }
+        val notes = listOfNotNull(req.localNote.takeIf { it.isNotBlank() }, replayNote)
+        val finalWireText = if (notes.isEmpty()) wireText else notes.joinToString("\n\n") + "\n\n" + wireText
+        if (req.phoneTurn) {
+            // @phone 回合：模型首 token 前先预抓一份控件树写入 L1 短缓存，首个 screen_observe 可直接命中
+            runCatching { PhoneObservationService.active?.captureScreenSnapshot(120) }
+        }
         if (_state.value.currentSessionId == sid) {
             _state.update { it.copy(pendingStage = tr("已发送，正在等待模型响应…")) }
         }
-        val sent = t.sendMessageTo(sid, wireText, outcome.wireAttachments)
+        val sent = t.sendMessageTo(sid, finalWireText, outcome.wireAttachments, currentMessageOptions(req.phoneTurn))
         if (!sent) {
             _state.update { s ->
                 s.copy(
@@ -1534,6 +1674,13 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
      * 等不到（内核没响应 / WS 未就绪）时宁可报错也不发 —— 发出去的消息
      * 会落进旧会话或触发内核自动新建，那正是用户报告的「会话错乱」。
      */
+    /** 组装单轮上行可选参数：思考强度按当前档位 + 内核 thinking 规格解析成协议原值。 */
+    private fun currentMessageOptions(phoneTurn: Boolean = false): MessageOptions {
+        val level = ThinkingLevel.fromIndex(AppSettings.thinkingLevel.value)
+        val wire = effectiveThinkingWire(level.wire, AppSettings.thinkingLevelChosen.value, phoneTurn)
+        return MessageOptions(thinking = resolveThinkingWire(wire, _state.value.thinkingSpec))
+    }
+
     private suspend fun awaitSession(t: CoreTransport): String? {
         var gate = newSessionGate
         if (gate == null && _state.value.currentSessionId.isBlank()) {
@@ -1690,8 +1837,134 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         return UploadOutcome(wireAttachments, bubbleAttachments, directImports)
     }
 
-    /** 运行中转向：乐观气泡照常上屏，内核确认后追加「已并入」通知行。 */
+    /** 运行中转向：命中本地确定性指令则直接执行（零模型调用），否则并入内核当前轮次。 */
     private fun steer(text: String) {
+        if (runQuickCommand(text)) return
+        steerToKernel(text)
+    }
+
+    /**
+     * 本地确定性指令短路：命中固定短语表就在本地执行，不经过内核 LLM。
+     *
+     * 只在手机操控回合进行中生效（普通对话不会被吞）；执行仍走 [PhoneToolDispatcher] 的
+     * 总开关 / 能力开关 / 黑名单 / 确认门禁，短路只省掉模型往返，不绕过任何防线。
+     * 本地执行失败时回落给内核处理。
+     */
+    private fun runQuickCommand(text: String): Boolean {
+        if (!PhoneControlPrefs.config.value.masterEnabled) return false
+        if (!_state.value.running) return false
+        if (!PhoneTaskController.isExplicitPhoneTurn() || PhoneTaskController.isTurnCompleted()) return false
+        val cmd = PhoneQuickCommands.parse(text) ?: return false
+        toast(trf("已本地执行：{0}", cmd.label))
+        viewModelScope.launch {
+            // 悬浮输入卡打开期间任务是暂停态：本地执行前先恢复，否则分发层会一直等恢复
+            if (PhoneTaskController.state.value.status == PhoneTaskStatus.PAUSED) PhoneTaskController.resume()
+            if (cmd.tool.isEmpty()) {
+                delay(cmd.waitMs)
+                return@launch
+            }
+            val outcome = PhoneToolDispatcher.dispatch(cmd.tool, cmd.args)
+            if (!outcome.success && _state.value.running) {
+                toast(outcome.text, isError = true)
+                steerToKernel(text)
+            }
+        }
+        return true
+    }
+
+    /**
+     * 非运行态新发的 @phone 确定性指令：立即在本地执行，不等模型规划；返回给模型的备注让它只核验不重复执行。
+     * 执行失败不在这里重试：备注措辞是「已尝试」，模型会用 screen_observe 核验后自行处理。
+     */
+    private fun runQuickCommandNow(text: String): String? {
+        val cmd = PhoneQuickCommands.parse(text) ?: return null
+        toast(trf("已本地执行：{0}", cmd.label))
+        viewModelScope.launch {
+            if (cmd.tool.isEmpty()) {
+                delay(cmd.waitMs)
+                return@launch
+            }
+            PhoneToolDispatcher.dispatch(cmd.tool, cmd.args)
+        }
+        return "【本地已执行】系统已在本机直接尝试执行「${cmd.label}」（未调用模型规划）；" +
+            "请先用 screen_observe 核验是否生效，已生效则简短汇报用户，未生效再继续处理，不要盲目重复同一步。"
+    }
+
+    /**
+     * 经验回放：目标与已晋升模板（成功 ≥2 次）匹配时，先在本地按模板执行，
+     * 再把结果写进上行文本交给内核（成功只核验并汇报，失败从当前屏幕继续）。
+     */
+    private suspend fun runRoutineReplay(goal: String): String? {
+        val cfg = PhoneControlPrefs.config.value
+        if (!cfg.masterEnabled || !cfg.appSkillsEnabled || !cfg.allowSkillSelfLearning) return null
+        if (PhoneTaskController.isTurnCompleted()) return null
+        val routine = PhoneRoutineStore.find(goal) ?: return null
+        PhoneToolDispatcher.beginRoutineReplay()
+        try {
+            PhoneTaskController.beginAction("routine_replay", "按经验回放：${routine.goalText.take(40)}", routine.appLabel)
+            // 已经在该应用前台时跳过启动前导：省掉一次启动等待（连说两句同一 App 的任务很常见）
+            val inApp = PhoneObservationService.active?.foregroundPackage() == routine.packageName
+            if (!inApp) {
+                for (p in routine.prelude) {
+                    val o = PhoneToolDispatcher.dispatch("app_manage", JSONObject(p.toString()))
+                    if (!o.success) {
+                        PhoneRoutineStore.markReplay(routine.goalKey, ok = false)
+                        recordReplayPitfall(routine, 0, o.text)
+                        return replayFailedNote(routine, 0, o.text)
+                    }
+                }
+            }
+            val batchArgs = JSONObject()
+                .put("steps", JSONArray().apply { routine.steps.forEach { put(JSONObject(it.toString())) } })
+                .put("stay_in_package", true)
+                .put("observe_after", true)
+                // 回放是确定性链路，UI 稳定即走（比默认 850ms 上限更快；锚点不符仍会熔断）
+                .put("settle_timeout_ms", 600)
+            val o = PhoneToolDispatcher.dispatch("ui_batch", batchArgs)
+            val result = runCatching { JSONObject(o.text) }.getOrNull()
+            val aborted = !o.success || result?.optBoolean("aborted", false) == true
+            PhoneRoutineStore.markReplay(routine.goalKey, ok = !aborted)
+            if (aborted) {
+                val at = result?.optInt("aborted_at_step", 0) ?: 0
+                val reason = result?.optString("abort_reason")?.ifBlank { o.text } ?: o.text
+                recordReplayPitfall(routine, at, reason)
+                return replayFailedNote(routine, at, reason)
+            }
+            val done = result?.optInt("completed_steps", routine.steps.size) ?: routine.steps.size
+            return "【本地经验回放已完成】系统已按历史成功轨迹自动执行 $done 步（目标：${routine.goalText}，应用：${routine.appLabel}），" +
+                "当前屏幕应已处于目标状态。请只调用一次 screen_observe 核验并直接向用户汇报结果，不要重复执行这些步骤。"
+        } finally {
+            PhoneToolDispatcher.endRoutineReplay()
+        }
+    }
+
+    private fun replayFailedNote(routine: com.hxy.codeforge.phone.PhoneRoutine, atStep: Int, reason: String): String =
+        "【本地经验回放未完成】按历史轨迹回放「${routine.goalText}」" +
+            (if (atStep > 0) "在第 $atStep 步" else "在准备阶段") +
+            "中止（$reason）。请从当前屏幕继续完成目标，不要假设前面的步骤已生效。"
+
+    /**
+     * 回放失败原因回流到应用技能库（pitfall 经验）：模型以后读 app_skill 时能看到这条不可靠路径与失败点，
+     * 下次换更稳的选择器或重新探索，而不是反复踩同一个坑。
+     */
+    private fun recordReplayPitfall(routine: com.hxy.codeforge.phone.PhoneRoutine, atStep: Int, reason: String) {
+        val app = routine.appLabel.ifBlank { routine.packageName }
+        runCatching {
+            PhoneAppSkillStore.appendExperience(
+                id = "",
+                kind = "pitfall",
+                lesson = "回放「${routine.goalText.take(60)}」${if (atStep > 0) "在第 $atStep 步" else "在准备阶段"}中止：${reason.take(120)}（下次请从当前屏幕重新探索，不要假设前序步骤已生效）",
+                name = app,
+                description = "$app（${routine.packageName}）自动沉淀的操作路径与经验",
+                packages = listOf(routine.packageName),
+                appNames = listOf(app),
+                packageName = routine.packageName,
+            )
+        }
+    }
+
+    /** 运行中转向并入内核：乐观气泡照常上屏，内核确认后追加「已并入」通知行。 */
+    private fun steerToKernel(text: String) {
         _state.update { s ->
             s.copy(
                 messages = s.messages + ChatMessage(
@@ -1702,6 +1975,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
                 ),
             )
         }
+        // 先把壳侧手机操控状态对齐（任务目标/授权上下文/通知），再发给内核并入当前轮次
+        PhoneTaskController.applySteer(text)
         // steer 并入当前轮次，能力说明同样要带 —— 否则这一轮里模型不知道能出 HTML
         transport?.steer(buildWireText(text, _state.value.attachedElements))
     }
@@ -1728,6 +2003,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     }
 
     fun stop() {
+        // 窗口里还没折叠的增量先并入流式消息，再统一收尾清 streaming（否则它们会在收尾后另起一条）
+        flushStreamBatch()
         awaitingEditRerun = false
         PhoneTaskController.stop(tr("用户已停止当前任务"), stopAgentTurn = false)
         transport?.cancel()
@@ -1798,7 +2075,7 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     fun isAccessibilityServiceBound(): Boolean =
         com.hxy.codeforge.phone.PhoneObservationService.active != null
 
-    /** 切换 AI 流量持续监测（每 12 秒增量自动分析新流）。 */
+    /** 切换 AI 流量持续监测（事件驱动批次自动增量分析新流）。 */
     fun toggleContinuousTrafficWatch() {
         val st = NetTrafficStore.state.value
         if (!st.running) {
@@ -1811,8 +2088,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         }
         NetTrafficStore.setContinuousWatch(next)
         toast(
-            if (next) tr("已开启 AI 流量持续监测（每 12 秒自动增量分析）")
-            else tr("已暂停 AI 流量持续监测"),
+            if (next) tr("已开启流量持续监测")
+            else tr("已暂停流量持续监测"),
         )
     }
 
@@ -1848,9 +2125,8 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
         viewModelScope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 runCatching { transport?.cancel() }
-                LiveTransport.current = null
-                runCatching { transport?.shutdown() }
-                runCatching { NetCaptureService.stop(getApplication()) }
+                LiveTransport.shutdownAndClear()
+                runCatching { NetCaptureService.stop(getApplication(), syncPrefs = true) }
                 runCatching {
                     val phStatus = com.hxy.codeforge.phone.PhoneTaskController.state.value.status
                     if (phStatus == com.hxy.codeforge.phone.PhoneTaskStatus.RUNNING ||
@@ -1880,13 +2156,23 @@ class ChatViewModel(app: android.app.Application) : androidx.lifecycle.AndroidVi
     }
 
     override fun onCleared() {
+        // Activity 被系统回收或划掉任务卡片时，不得断开进程级 LiveTransport 或撤销审批通知：
+        // 连接、审批快操作、后台完成通知与持续流量监测均由 CoreService 接管保活；
+        // 仅在「设置 → 退出 CodeForge」(shutdownAndExit) 或系统「强制停止」时才真正销毁进程与连接。
+        LiveTransport.uiAttached = false
         if (PhoneRuntime.onStopAgentTurn != null) {
             PhoneRuntime.onStopAgentTurn = null
         }
-        // ViewModel 死了 WS 跟着断：审批通知的按钮从此按不动，先全部撤掉
-        CoreService.cancelAllApprovalNotifications(getApplication())
-        LiveTransport.current = null
-        transport?.disconnect()
+        if (PhoneRuntime.onSteerFromOverlay != null) {
+            PhoneRuntime.onSteerFromOverlay = null
+        }
+        PhoneRuntime.startCloudVoice = null
+        PhoneRuntime.stopCloudVoice = null
+        PhoneRuntime.cancelCloudVoice = null
+        phoneVoiceEngine?.cancel()
+        phoneVoiceEngine?.destroy()
+        phoneVoiceEngine = null
+        transport?.sendVisibility(true)
         super.onCleared()
     }
 }
