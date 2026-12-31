@@ -266,7 +266,13 @@ class CloudVoiceEngine(private val context: Context) {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    emitError("云端转写失败：HTTP ${response.code} ${raw.take(160)}")
+                    val detail = raw.replace(Regex("\\s+"), " ").trim().take(100)
+                    val message = when (response.code) {
+                        401, 403 -> "云端转写鉴权失败（HTTP ${response.code}）：请到「设置 → 语音输入」核对 API Key 与「服务地址」是否同一家（默认硅基流动 https://api.siliconflow.cn/v1，需硅基流动的 Key，填聊天模型的 Key 会失败）" +
+                            if (detail.isNotEmpty()) "。服务端：$detail" else ""
+                        else -> "云端转写失败：HTTP ${response.code} ${raw.take(160)}"
+                    }
+                    emitError(message)
                     return
                 }
                 val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")

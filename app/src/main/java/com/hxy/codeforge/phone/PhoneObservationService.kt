@@ -190,7 +190,7 @@ class PhoneObservationService : AccessibilityService() {
                 if (now - lastHintToastAtMs >= 8_000L) {
                     lastHintToastAtMs = now
                     runCatching {
-                        Toast.makeText(applicationContext, "点击暂停 · 长按打断", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(applicationContext, "点击暂停 · 按住说话 · 双击急停", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

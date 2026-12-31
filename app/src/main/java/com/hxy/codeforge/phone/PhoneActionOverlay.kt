@@ -265,7 +265,7 @@ internal class PhoneActionOverlay(private val context: Context) {
                 talkId++
                 awaitingResult = false
                 PhoneRuntime.cancelCloudVoice?.invoke()
-                PhoneObservationService.active?.showOverlayBadge("语音转写超时，已恢复任务", isError = true)
+                toastError("语音转写超时，已恢复任务")
                 resumePausedByTalk()
                 invalidate()
             }
@@ -352,7 +352,7 @@ internal class PhoneActionOverlay(private val context: Context) {
             dragging = false
             val start = PhoneRuntime.startCloudVoice
             if (start == null) {
-                PhoneObservationService.active?.showOverlayBadge("当前无法使用语音输入", isError = true)
+                toastError("当前无法使用语音输入")
                 return
             }
             val myId = ++talkId
@@ -406,7 +406,7 @@ internal class PhoneActionOverlay(private val context: Context) {
                 }
             } else {
                 if (t.isNotEmpty()) {
-                    PhoneObservationService.active?.showOverlayBadge("无法发送转向指令", isError = true)
+                    toastError("无法发送转向指令")
                 }
                 resumePausedByTalk()
             }
@@ -419,11 +419,17 @@ internal class PhoneActionOverlay(private val context: Context) {
             listening = false
             cancelArmed = false
             invalidate()
-            PhoneObservationService.active?.showOverlayBadge(msg, isError = true)
+            toastError(msg)
             resumePausedByTalk()
         }
 
         /** 只在「暂停是本次说话造成」且当前仍为 PAUSED 时恢复，绝不把 STOPPED 翻回 RUNNING。 */
+        /** 语音/转向相关错误用系统级 Toast 展示（关掉「操作动画」时 overlay badge 不显示，用户会以为没反应）。 */
+        private fun toastError(msg: String) {
+            runCatching { android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show() }
+            PhoneObservationService.active?.showOverlayBadge(msg, isError = true)
+        }
+
         private fun resumePausedByTalk() {
             if (!pausedByTalk) return
             pausedByTalk = false
